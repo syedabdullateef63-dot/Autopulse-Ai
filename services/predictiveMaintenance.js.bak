@@ -1,0 +1,408 @@
+// services/predictiveMaintenance.js — Predictive maintenance with failure risk
+const db = require('../db');
+const { calculateUsageRate } = require('./healthScore');
+const { spawn } = require('child_process');
+const path = require('path');
+
+const PREDICT_SCRIPT = path.join(__dirname, '..', 'ml', 'predict.py');
+
+function getVehicle(vehicleId) {
+  return db.prepare('SELECT * FROM vehicles WHERE id = ?').get(vehicleId);
+}
+
+function getServiceHistory(vehicleId) {
+  return db.prepare('SELECT * FROM service_records WHERE vehicle_id = ? ORDER BY date ASC, mileage ASC').all(vehicleId);
+}
+
+function getMaintenanceRules(fuelType) {
+  return db.prepare('SELECT * FROM maintenance_rules WHERE fuel_type = ?').all(fuelType);
+}
+
+const {
+  addCalendarMonths,
+  diffCalendarMonths,
+  normalizeServiceType,
+  getLatestServicesByType,
+  getVehicleCategory,
+  getCostRange
+} = require('./maintenanceUtils');
+
+function mapComponentToML(component) {
+  const mapping = {
+    'oil_change': 'oil_change',
+    'brake_inspection': 'brake_inspection',
+    'battery_check': 'battery_check',
+    'tyre_rotation': 'tyre_rotation',
+    'filter_change': 'filter_change',
+    'coolant_check': 'coolant_check',
+    'spark_plugs': 'oil_change' // fallback
+  };
+  return mapping[component] || 'oil_change';
+}
+
+function predictFailureRiskML(features) {
+  return new Promise((resolve) => {
+    let resolved = false;
+    let timer = null;
+
+    const finalize = (val) => {
+      if (resolved) return;
+      resolved = true;
+      if (timer) clearTimeout(timer);
+      resolve(val);
+    };
+
+    timer = setTimeout(() => {
+      try { py.kill(); } catch (e) {}
+      finalize(null);
+    }, 4000);
+
+    const py = spawn('python', [PREDICT_SCRIPT, JSON.stringify(features)]);
+    
+    let result = '';
+    
+    py.stdout.on('data', (data) => {
+      result += data.toString();
+    });
+    
+    py.on('close', (code) => {
+      if (code !== 0) {
+        finalize(null);
+        return;
+      }
+      try {
+        const parsed = JSON.parse(result.trim());
+        if (parsed.error) {
+          finalize(null);
+        } else {
+          finalize(parsed);
+        }
+      } catch (e) {
+        finalize(null);
+      }
+    });
+
+    py.on('error', () => finalize(null));
+  });
+}
+
+async function calculateFailureRisk(vehicle, component, kmSinceService, monthsSinceService, usageRate, isOverdue, kmOverdue, monthsOverdue) {
+  // If service history is absent, do not falsely claim Low risk without evidence
+  if (kmSinceService == null) {
+    return { riskScore: null, riskLevel: 'Unverified' };
+  }
+
+  const vehicleAge = Math.max(0, new Date().getFullYear() - vehicle.year);
+  const currentMileage = vehicle.current_mileage;
+  
+  const rules = getMaintenanceRules(vehicle.fuel_type);
+  const rule = rules.find(r => r.component === component);
+  const intervalKm = rule?.interval_km || 10000;
+  
+  // Try ML prediction first if service record exists
+  if (kmSinceService != null) {
+    const mlFeatures = {
+      vehicle_age: vehicleAge,
+      current_mileage: currentMileage,
+      fuel_type: vehicle.fuel_type,
+      component: mapComponentToML(component),
+      usage_rate: usageRate,
+      km_since_service: kmSinceService,
+      months_since_service: monthsSinceService || 0,
+      interval_km: intervalKm
+    };
+    
+    const mlResult = await predictFailureRiskML(mlFeatures);
+    if (mlResult) {
+      return { riskScore: mlResult.risk_score, riskLevel: mlResult.risk_level };
+    }
+  }
+  
+  // Rule-based risk calculation
+  let riskScore = 15; // baseline
+  
+  if (isOverdue && rule) {
+    if (rule.interval_km > 0 && kmOverdue > 0) {
+      riskScore += Math.min(50, (kmOverdue / rule.interval_km) * 45);
+    }
+    if (rule.interval_months > 0 && monthsOverdue > 0) {
+      riskScore += Math.min(40, (monthsOverdue / rule.interval_months) * 35);
+    }
+  } else if (kmSinceService != null && rule && rule.interval_km > 0) {
+    // Regular wear towards scheduled interval
+    riskScore += Math.min(25, (kmSinceService / rule.interval_km) * 20);
+  }
+  
+  riskScore += Math.min(15, vehicleAge * 1.5);
+  riskScore += Math.min(15, (currentMileage / 100000) * 10);
+  
+  if (usageRate > 2500) riskScore += 10;
+  else if (usageRate > 1500) riskScore += 5;
+  
+  const componentRiskMultipliers = {
+    'brakes': 1.2, 'brake_inspection': 1.2,
+    'tyres': 1.1, 'tyre_rotation': 1.1,
+    'battery': 1.0, 'battery_check': 1.0,
+    'engine': 1.0, 'oil_change': 1.0,
+    'cooling': 1.1, 'coolant_check': 1.1,
+    'transmission': 1.2,
+    'suspension': 1.1
+  };
+  riskScore *= (componentRiskMultipliers[component] || 1.0);
+  
+  riskScore = Math.max(5, Math.min(100, Math.round(riskScore)));
+  
+  let riskLevel = 'Low';
+  if (riskScore >= 70) riskLevel = 'High';
+  else if (riskScore >= 40) riskLevel = 'Medium';
+  
+  return { riskScore, riskLevel };
+}
+
+async function predictMaintenance(vehicleId) {
+  const vehicle = getVehicle(vehicleId);
+  if (!vehicle) throw new Error('Vehicle not found');
+  
+  const usageRate = calculateUsageRate(vehicleId);
+  const latestServices = getLatestServicesByType(vehicleId);
+  const rules = getMaintenanceRules(vehicle.fuel_type);
+  const currentMileage = vehicle.current_mileage;
+  const now = new Date();
+  const nowDateStr = now.toISOString().slice(0, 10);
+  
+  const vehicleCategory = getVehicleCategory(vehicle);
+  const predictions = [];
+  
+  for (const rule of rules) {
+    if (rule.interval_km === 0 && rule.interval_months === 0) continue;
+    
+    const service = latestServices[rule.component];
+    let kmSinceService = null;
+    let monthsSinceService = null;
+    let lastServiceDate = null;
+    let lastServiceMileage = null;
+    let nextDueKm = null;
+    let nextDueDate = null;
+    let kmRemaining = null;
+    let kmOverdue = 0;
+    let monthsOverdue = 0;
+    let isOverdue = false;
+    let status = 'Unknown';
+    let statusDisplay = 'Unknown — service history unavailable';
+    let dueDisplay = 'Service history unavailable';
+    let earliestDeadline = null;
+    
+    if (service) {
+      lastServiceDate = service.date;
+      lastServiceMileage = service.mileage;
+      kmSinceService = Math.max(0, currentMileage - service.mileage);
+      if (service.date) {
+        monthsSinceService = Math.max(0, diffCalendarMonths(service.date, nowDateStr));
+      }
+      
+      if (rule.interval_km > 0) {
+        nextDueKm = service.mileage + rule.interval_km;
+        kmRemaining = nextDueKm - currentMileage;
+        if (currentMileage > nextDueKm) {
+          kmOverdue = currentMileage - nextDueKm;
+        }
+      }
+      
+      if (rule.interval_months > 0 && service.date) {
+        nextDueDate = addCalendarMonths(service.date, rule.interval_months);
+        if (nextDueDate && nowDateStr > nextDueDate) {
+          monthsOverdue = Math.max(0, diffCalendarMonths(nextDueDate, nowDateStr));
+        }
+      }
+      
+      // Overdue ONLY if current odometer has passed next due km or current date passed next due date
+      isOverdue = (kmOverdue > 0) || (monthsOverdue > 0);
+
+      // Distinguish between: "Upcoming", "Due Soon", and "Overdue"
+      if (isOverdue) {
+        status = 'Overdue';
+        statusDisplay = 'Overdue';
+        dueDisplay = `${kmOverdue > 0 ? kmOverdue.toLocaleString() + ' km overdue' : ''} ${monthsOverdue > 0 ? Math.round(monthsOverdue) + ' mo overdue' : ''}`.trim();
+        earliestDeadline = {
+          type: 'overdue',
+          deadlineDisplay: 'Overdue now',
+          explanation: `${rule.component.replace(/_/g, ' ')} has passed its scheduled manufacturer interval.`
+        };
+      } else {
+        const isNearKm = (kmRemaining != null && kmRemaining <= 1000 && kmRemaining >= 0);
+        const isNearDate = (nextDueDate != null && (new Date(nextDueDate + 'T00:00:00Z') - now) <= 30 * 24 * 60 * 60 * 1000 && (new Date(nextDueDate + 'T00:00:00Z') - now) >= 0);
+        
+        if (isNearKm || isNearDate) {
+          status = 'Due Soon';
+          statusDisplay = 'Due Soon';
+        } else {
+          status = 'Upcoming';
+          statusDisplay = 'Upcoming';
+        }
+
+        // Project earliest applicable deadline (Mileage vs Calendar)
+        let projectedMileageDate = null;
+        if (usageRate > 0 && kmRemaining != null && kmRemaining > 0) {
+          const monthsToMileage = kmRemaining / usageRate;
+          projectedMileageDate = addCalendarMonths(nowDateStr, Math.max(0.1, monthsToMileage));
+        }
+
+        if (projectedMileageDate && nextDueDate) {
+          if (projectedMileageDate < nextDueDate) {
+            earliestDeadline = {
+              type: 'mileage',
+              milestoneKm: nextDueKm,
+              kmRemaining,
+              projectedDate: projectedMileageDate,
+              deadlineDisplay: `${nextDueKm.toLocaleString()} km (in ${kmRemaining.toLocaleString()} km / ~${projectedMileageDate})`,
+              explanation: `Mileage deadline (${nextDueKm.toLocaleString()} km) arrives first based on current usage rate of ${Math.round(usageRate).toLocaleString()} km/month.`
+            };
+          } else {
+            earliestDeadline = {
+              type: 'calendar',
+              dueDate: nextDueDate,
+              milestoneKm: nextDueKm,
+              kmRemaining,
+              deadlineDisplay: `${nextDueDate} (at ${nextDueKm.toLocaleString()} km)`,
+              explanation: `Calendar deadline (${nextDueDate}) arrives before reaching ${nextDueKm.toLocaleString()} km based on current usage rate.`
+            };
+          }
+        } else if (nextDueKm != null) {
+          earliestDeadline = {
+            type: 'mileage',
+            milestoneKm: nextDueKm,
+            kmRemaining,
+            deadlineDisplay: `${nextDueKm.toLocaleString()} km (in ${kmRemaining.toLocaleString()} km)`,
+            explanation: `Scheduled at ${nextDueKm.toLocaleString()} km milestone.`
+          };
+        } else if (nextDueDate) {
+          earliestDeadline = {
+            type: 'calendar',
+            dueDate: nextDueDate,
+            deadlineDisplay: nextDueDate,
+            explanation: `Scheduled by ${nextDueDate}.`
+          };
+        }
+
+        dueDisplay = (nextDueKm ? `${nextDueKm.toLocaleString()} km` : '') + (nextDueDate ? ` (${nextDueDate})` : '');
+      }
+    } else {
+      // If service history is missing:
+      lastServiceDate = null;
+      lastServiceMileage = null;
+      kmSinceService = null;
+      monthsSinceService = null;
+      kmRemaining = null;
+      
+      // Recommended milestone based on current vehicle odometer (benchmark milestone)
+      if (rule.interval_km > 0) {
+        nextDueKm = currentMileage + rule.interval_km;
+      }
+      // Never invent a fake due date when data is absent
+      nextDueDate = null;
+      
+      kmOverdue = 0;
+      monthsOverdue = 0;
+      isOverdue = false;
+      status = 'Unknown';
+      statusDisplay = 'Unknown — service history unavailable';
+      dueDisplay = rule.interval_km > 0 ? `Service history unavailable — recommended milestone: ${nextDueKm.toLocaleString()} km` : 'Service history unavailable';
+      earliestDeadline = {
+        type: 'unknown',
+        deadlineDisplay: 'Unknown — service history unavailable',
+        explanation: 'No recorded service history found. Log an initial service record to establish verified deadlines.'
+      };
+    }
+    
+    const { riskScore, riskLevel } = await calculateFailureRisk(
+      vehicle, 
+      rule.component, 
+      kmSinceService, 
+      monthsSinceService, 
+      usageRate, 
+      isOverdue, 
+      kmOverdue, 
+      monthsOverdue
+    );
+    
+    const costRange = getCostRange(rule.component, vehicleCategory);
+    
+    let urgency = 'Low';
+    if (status === 'Overdue') {
+      urgency = (riskLevel === 'High' || kmOverdue > 2000) ? 'High' : 'Medium';
+    } else if (status === 'Due Soon') {
+      urgency = riskLevel === 'High' ? 'High' : 'Medium';
+    } else if (status === 'Unknown') {
+      urgency = currentMileage > 40000 ? 'Medium' : 'Low';
+    } else {
+      urgency = riskLevel === 'High' ? 'Medium' : 'Low';
+    }
+    
+    predictions.push({
+      component: rule.component,
+      componentName: rule.component.replace(/_/g, ' '),
+      lastServiceDate,
+      lastServiceMileage,
+      kmSinceService,
+      kmRemaining,
+      monthsSinceService: monthsSinceService != null ? Math.round(monthsSinceService) : null,
+      nextDueKm,
+      nextDueDate,
+      historyAvailable: !!service,
+      intervalKm: rule.interval_km,
+      intervalMonths: rule.interval_months,
+      kmOverdue: Math.round(kmOverdue),
+      monthsOverdue: Math.round(monthsOverdue),
+      isOverdue,
+      status, // 'Overdue', 'Due Soon', 'Upcoming', 'Unknown'
+      statusDisplay,
+      dueDisplay,
+      earliestDeadline,
+      riskScore,
+      riskLevel,
+      usageRate: Math.round(usageRate),
+      costMin: costRange.cost_min,
+      costMax: costRange.cost_max,
+      costFormatted: costRange.formatted,
+      costCurrency: costRange.currency,
+      costSource: costRange.source,
+      costDate: costRange.date,
+      costLabourIncluded: costRange.labourIncluded,
+      costTaxesIncluded: costRange.taxesIncluded,
+      costStatus: costRange.status,
+      costDisclaimer: costRange.disclaimer,
+      urgency
+    });
+  }
+  
+  // Sort: Overdue first, then Due Soon, then Upcoming, then Unknown
+  predictions.sort((a, b) => {
+    const order = { 'Overdue': 0, 'Due Soon': 1, 'Upcoming': 2, 'Unknown': 3 };
+    const orderA = order[a.status] ?? 4;
+    const orderB = order[b.status] ?? 4;
+    if (orderA !== orderB) {
+      return orderA - orderB;
+    }
+    if (a.status === 'Overdue' && b.status === 'Overdue') {
+      return b.kmOverdue - a.kmOverdue;
+    }
+    if (a.nextDueKm && b.nextDueKm) {
+      return a.nextDueKm - b.nextDueKm;
+    }
+    return 0;
+  });
+  
+  return predictions;
+}
+
+module.exports = { 
+  predictMaintenance, 
+  calculateFailureRisk, 
+  calculateUsageRate, 
+  getCostRange, 
+  getVehicleCategory,
+  normalizeServiceType,
+  getLatestServicesByType,
+  addCalendarMonths,
+  diffCalendarMonths
+};

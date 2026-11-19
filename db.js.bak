@@ -1,0 +1,158 @@
+// db.js — opens the SQLite file and creates tables if they don't exist.
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync('vehicle-health.db');
+db.exec('PRAGMA foreign_keys = ON;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS vehicles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  brand TEXT NOT NULL,
+  model TEXT NOT NULL,
+  year INTEGER NOT NULL,
+  fuel_type TEXT NOT NULL CHECK (fuel_type IN ('petrol','diesel','cng','ev')),
+  current_mileage INTEGER NOT NULL DEFAULT 0,
+  image_url TEXT,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS mileage_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+  mileage INTEGER NOT NULL,
+  logged_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS service_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  date TEXT NOT NULL,
+  mileage INTEGER NOT NULL,
+  cost INTEGER,
+  notes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS symptom_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+  raw_text TEXT NOT NULL,
+  extracted_symptoms TEXT, -- JSON array
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS diagnoses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  report_id INTEGER NOT NULL REFERENCES symptom_reports(id) ON DELETE CASCADE,
+  cause TEXT NOT NULL,
+  component TEXT NOT NULL,
+  confidence REAL NOT NULL,
+  urgency TEXT NOT NULL CHECK (urgency IN ('Low','Medium','High')),
+  cost_min INTEGER,
+  cost_max INTEGER,
+  action TEXT,
+  explanation TEXT
+);
+
+CREATE TABLE IF NOT EXISTS health_scores (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+  score INTEGER NOT NULL,
+  breakdown TEXT NOT NULL, -- JSON
+  computed_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS reminders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  due_mileage INTEGER,
+  due_date TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','snoozed','completed')),
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS maintenance_rules (
+  component TEXT NOT NULL,
+  fuel_type TEXT NOT NULL,
+  interval_km INTEGER NOT NULL,
+  interval_months INTEGER NOT NULL,
+  PRIMARY KEY (component, fuel_type)
+);
+
+CREATE TABLE IF NOT EXISTS cost_table (
+  component TEXT NOT NULL,
+  vehicle_category TEXT NOT NULL, -- 'car', 'two-wheeler'
+  cost_min INTEGER NOT NULL,
+  cost_max INTEGER NOT NULL,
+  PRIMARY KEY (component, vehicle_category)
+);
+
+CREATE TABLE IF NOT EXISTS symptom_kb (
+  symptom TEXT NOT NULL,
+  cause TEXT NOT NULL,
+  component TEXT NOT NULL,
+  severity_weight REAL NOT NULL,
+  PRIMARY KEY (symptom, cause)
+);
+`);
+
+try {
+  db.exec('ALTER TABLE diagnoses ADD COLUMN action TEXT;');
+} catch (e) {
+  // column already exists
+}
+
+try {
+  db.exec('ALTER TABLE vehicles ADD COLUMN image_url TEXT;');
+} catch (e) {
+  // column already exists
+}
+
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS vehicle_image_cache (
+      query TEXT PRIMARY KEY,
+      image_url TEXT NOT NULL,
+      title TEXT,
+      source TEXT DEFAULT 'wikimedia',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+} catch (e) {}
+
+// Clean up any historical empty or duplicate symptom reports in the database
+try {
+  const emptyReports = db.prepare("SELECT id FROM symptom_reports WHERE extracted_symptoms = '[]' OR extracted_symptoms IS NULL").all();
+  for (const r of emptyReports) {
+    db.prepare('DELETE FROM diagnoses WHERE report_id = ?').run(r.id);
+    db.prepare('DELETE FROM symptom_reports WHERE id = ?').run(r.id);
+  }
+  
+  const allReports = db.prepare("SELECT id, vehicle_id, raw_text, extracted_symptoms, created_at FROM symptom_reports ORDER BY created_at DESC").all();
+  const seen = new Set();
+  for (const r of allReports) {
+    try {
+      const syms = JSON.parse(r.extracted_symptoms || '[]');
+      const key = `${r.vehicle_id}:${syms.sort().join('|')}`;
+      if (seen.has(key)) {
+        db.prepare('DELETE FROM diagnoses WHERE report_id = ?').run(r.id);
+        db.prepare('DELETE FROM symptom_reports WHERE id = ?').run(r.id);
+      } else {
+        seen.add(key);
+      }
+    } catch (e) {}
+  }
+} catch (e) {
+  // silent
+}
+
+module.exports = db;

@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoPulse AI — Health &amp; Maintenance Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=autopulse_print_v4">
+</head>
+<body>
+<div class="glass-bg">
+  <div class="ambient-orb orb-1"></div>
+  <div class="ambient-orb orb-2"></div>
+  <div class="ambient-orb orb-3"></div>
+</div>
+
+<nav class="theme-switcher-dock" id="themeSwitcherDock" aria-label="AutoPulse Theme Switcher">
+  <button type="button" class="theme-dot active" data-theme-name="neutral" style="background-color: #3b82f6;" title="Obsidian &amp; Blue" aria-label="Obsidian &amp; Blue theme"></button>
+  <button type="button" class="theme-dot" data-theme-name="pink" style="background-color: #fb7185;" title="Sunset Rose" aria-label="Sunset Rose theme"></button>
+  <button type="button" class="theme-dot" data-theme-name="green" style="background-color: #10b981;" title="Nordic Emerald" aria-label="Nordic Emerald theme"></button>
+  <button type="button" class="theme-dot" data-theme-name="yellow" style="background-color: #f59e0b;" title="Tuscan Amber" aria-label="Tuscan Amber theme"></button>
+  <button type="button" class="theme-dot theme-contrast-btn" data-theme-name="contrast" title="High Contrast OLED" aria-label="High Contrast OLED theme">
+    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a10 10 0 0 1 0 20z" fill="currentColor"></path></svg>
+  </button>
+</nav>
+
+<header class="glass-header">
+  <div class="header-brand">
+    <div class="brand-logo-icon">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2.1 11.2 2 11.6 2 12v4c0 .6.4 1 1 1h2"></path>
+        <circle cx="7" cy="17" r="2"></circle>
+        <path d="M9 17h6"></path>
+        <circle cx="17" cy="17" r="2"></circle>
+      </svg>
+    </div>
+    <div class="brand-text">
+      <h1>AutoPulse AI</h1>
+      <span class="brand-subtitle">AI Vehicle Health &amp; Maintenance</span>
+    </div>
+  </div>
+
+  <nav class="header-nav-links" aria-label="Page navigation">
+    <a href="#hero" class="header-nav-link">Overview</a>
+    <a href="#problem" class="header-nav-link">Problem</a>
+    <a href="#features" class="header-nav-link">Features</a>
+    <a href="#how" class="header-nav-link">How it Works</a>
+    <a href="#score" class="header-nav-link">Score</a>
+    <a href="#liveDashboard" class="header-nav-link" style="color:var(--primary);">Dashboard ↓</a>
+  </nav>
+
+  <div class="header-controls">
+    <div class="vehicle-picker-wrap">
+      <label for="vehicleSelect" class="sr-only">Active Vehicle</label>
+      <select id="vehicleSelect" aria-label="Active vehicle" class="glass-select"></select>
+    </div>
+    <div class="header-vehicle-preview" id="headerVehiclePreview" hidden>
+      <div class="header-avatar-wrap">
+        <img id="headerVehicleAvatar" src="images/vehicles/default_car.jpg" alt="" class="header-avatar-img" onerror="this.onerror=null;this.src='images/vehicles/default_car.jpg';">
+      </div>
+      <span class="header-vehicle-name" id="headerVehicleName">—</span>
+    </div>
+    <button id="headerDeleteVehicleBtn" class="btn-danger-soft" title="Delete currently selected vehicle" aria-label="Delete active vehicle">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <polyline points="3 6 5 6 21 6"></polyline>
+        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+      </svg>
+      <span>Delete</span>
+    </button>
+    <button id="addVehicleBtn" class="btn-primary">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+      <span>Add Vehicle</span>
+    </button>
+    <button id="themeToggleBtn" type="button" class="theme-toggle-btn" title="Toggle dark/light theme" aria-label="Toggle dark/light theme">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+    </button>
+  </div>
+</header>
+
+<main class="dashboard-viewport">
+  <!-- ==================== AUTOPULSE AI LANDING PAGE ==================== -->
+  <section id="hero" class="landing-section">
+    <div class="landing-hero-top">
+      <h1 class="landing-hero-title">Know your car <br>before it breaks.</h1>
+      <p class="landing-hero-sub">Turn mileage, service history and symptoms into a simple health report and maintenance plan.</p>
+    </div>
+
+    <div class="landing-stats-grid">
+      <div class="landing-stat-card">
+        <div class="landing-stat-title">Health Score</div>
+        <div class="landing-stat-desc">0–100, explained</div>
+      </div>
+      <div class="landing-stat-card">
+        <div class="landing-stat-title">Diagnosis</div>
+        <div class="landing-stat-desc">Top 3 likely causes</div>
+      </div>
+      <div class="landing-stat-card">
+        <div class="landing-stat-title">Cost</div>
+        <div class="landing-stat-desc">Estimates in ₹</div>
+      </div>
+    </div>
+
+    <div class="landing-hero-media">
+      <img src="images/hero-car.jpg" alt="Car in a clean garage" class="landing-hero-img">
+      <div class="landing-hero-overlay"></div>
+    </div>
+  </section>
+
+  <section id="problem" class="landing-section landing-border">
+    <div class="landing-problem-grid">
+      <h2 class="landing-section-h2">The problem</h2>
+      <p class="landing-problem-text">
+        Most owners fix problems after they happen. Missed services and ignored warning signs lead to breakdowns, expensive repairs and a shorter vehicle life.
+      </p>
+    </div>
+  </section>
+
+  <section id="features" class="landing-section landing-border">
+    <h2 class="landing-section-h2">What it does</h2>
+    <div class="landing-features-grid">
+      <div class="landing-feature-card">
+        <div>
+          <span class="landing-feature-badge">01</span>
+          <h3 class="landing-feature-title">Health Score</h3>
+          <p class="landing-feature-text">One clear 0–100 score with a breakdown for engine, brakes, battery, tyres and fluids — and the reasons behind every point.</p>
+        </div>
+      </div>
+      <div class="landing-feature-card">
+        <div>
+          <span class="landing-feature-badge">02</span>
+          <h3 class="landing-feature-title">Symptom Check</h3>
+          <p class="landing-feature-text">Describe a problem in plain words — "brake feels weak" — and get the top 3 likely causes with a short explanation.</p>
+        </div>
+      </div>
+      <div class="landing-feature-card">
+        <div>
+          <span class="landing-feature-badge">03</span>
+          <h3 class="landing-feature-title">Predictive Maintenance</h3>
+          <p class="landing-feature-text">See what is due next, by date and by kilometres, based on how you actually drive.</p>
+        </div>
+      </div>
+      <div class="landing-feature-card">
+        <div>
+          <span class="landing-feature-badge">04</span>
+          <h3 class="landing-feature-title">Urgency &amp; Cost</h3>
+          <p class="landing-feature-text">Every issue is marked Low, Medium or High urgency with an approximate cost range in ₹.</p>
+        </div>
+      </div>
+      <div class="landing-feature-card">
+        <div>
+          <span class="landing-feature-badge">05</span>
+          <h3 class="landing-feature-title">Smart Reminders</h3>
+          <p class="landing-feature-text">Oil, brakes, battery, tyres, filters, insurance and PUC — reminded when they are actually due.</p>
+        </div>
+      </div>
+      <div class="landing-feature-card">
+        <div>
+          <span class="landing-feature-badge">06</span>
+          <h3 class="landing-feature-title">Health Report</h3>
+          <p class="landing-feature-text">A single printable report you can show your mechanic.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how" class="landing-section landing-border">
+    <h2 class="landing-section-h2">How it works</h2>
+    <div class="landing-flow-track">
+      <div class="landing-flow-pill"><span class="landing-step-num">1</span> Vehicle data</div>
+      <span class="landing-flow-arrow">→</span>
+      <div class="landing-flow-pill"><span class="landing-step-num">2</span> Analyze</div>
+      <span class="landing-flow-arrow">→</span>
+      <div class="landing-flow-pill"><span class="landing-step-num">3</span> Health score</div>
+      <span class="landing-flow-arrow">→</span>
+      <div class="landing-flow-pill"><span class="landing-step-num">4</span> Predict</div>
+      <span class="landing-flow-arrow">→</span>
+      <div class="landing-flow-pill"><span class="landing-step-num">5</span> Detect</div>
+      <span class="landing-flow-arrow">→</span>
+      <div class="landing-flow-pill"><span class="landing-step-num">6</span> Estimate cost</div>
+      <span class="landing-flow-arrow">→</span>
+      <div class="landing-flow-pill"><span class="landing-step-num">7</span> Remind</div>
+      <span class="landing-flow-arrow">→</span>
+      <div class="landing-flow-pill"><span class="landing-step-num">8</span> Maintain</div>
+    </div>
+  </section>
+
+  <section id="score" class="landing-section landing-border">
+    <div class="landing-score-grid">
+      <div class="landing-engine-media">
+        <img src="images/engine.jpg" alt="Checking a car engine" class="landing-engine-img">
+      </div>
+      <div class="landing-score-content">
+        <h2 class="landing-section-h2">One score. Every reason.</h2>
+        <p class="landing-score-desc">Each deduction is shown in plain language, like "−12 points: oil change overdue by 3,200 km."</p>
+
+        <div class="landing-bands-table">
+          <div class="landing-band-row">
+            <span class="landing-band-label"><span style="color:var(--ok)">●</span> Good</span>
+            <span class="landing-band-range">80–100</span>
+          </div>
+          <div class="landing-band-row">
+            <span class="landing-band-label"><span style="color:var(--primary)">●</span> Fair</span>
+            <span class="landing-band-range">60–79</span>
+          </div>
+          <div class="landing-band-row">
+            <span class="landing-band-row-inner" style="display:flex;justify-content:space-between;align-items:center;width:100%;">
+              <span class="landing-band-label"><span style="color:var(--warn)">●</span> Poor</span>
+              <span class="landing-band-range">40–59</span>
+            </span>
+          </div>
+          <div class="landing-band-row">
+            <span class="landing-band-label"><span style="color:var(--danger)">●</span> Critical</span>
+            <span class="landing-band-range">&lt; 40</span>
+          </div>
+        </div>
+
+        <div class="landing-example-card">
+          <div class="landing-example-title">Example: Brake pad wear</div>
+          <div class="landing-example-meta">₹2,000 – ₹4,000 · Urgency: Medium</div>
+          <div class="landing-example-disclaimer">Estimate only — not an exact quotation.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="cta" class="landing-section landing-border">
+    <div class="landing-cta-container">
+      <h2 class="landing-cta-title">Prevent, don't repair.</h2>
+      <p class="landing-cta-desc">Add your vehicle and get your first health report in under 3 minutes.</p>
+      <a href="#liveDashboard" class="btn-primary landing-cta-btn">Launch Live Dashboard ↓</a>
+      <p class="landing-cta-disclaimer">Informational guidance only. Diagnoses are possible causes and costs are approximate. Always consult a qualified mechanic before repairs.</p>
+    </div>
+  </section>
+
+  <!-- ==================== LIVE INTERACTIVE DASHBOARD ==================== -->
+  <div id="liveDashboard" class="live-dashboard-anchor">
+    <div class="dashboard-section-header">
+      <div>
+        <h2>Live Health &amp; Maintenance Suite</h2>
+        <p class="card-desc">Interactive diagnostic monitor, mileage tracking, services, predictions &amp; AI vision scanner</p>
+      </div>
+      <span class="dashboard-section-badge"><span class="pulse-indicator"></span> Real-Time Telemetry</span>
+    </div>
+
+    <p id="msg" role="status" aria-live="polite"></p>
+
+  <nav class="glass-tabs" id="mainTabs" hidden>
+    <button class="tab-btn active" data-tab="dashboard">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+      <span>Dashboard</span>
+    </button>
+    <button class="tab-btn" data-tab="profile">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>
+      <span>Vehicle</span>
+    </button>
+    <button class="tab-btn" data-tab="services">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>
+      <span>Services</span>
+    </button>
+    <button class="tab-btn" data-tab="symptoms">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
+      <span>Symptoms</span>
+    </button>
+    <button class="tab-btn" data-tab="predictions">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2"></circle><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"></path></svg>
+      <span>Predictions</span>
+    </button>
+    <button class="tab-btn" data-tab="reminders">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+      <span>Reminders</span>
+    </button>
+    <button class="tab-btn" data-tab="report">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+      <span>Report</span>
+    </button>
+  </nav>
+
+  <!-- Add / Edit Vehicle Modal/Section -->
+  <section id="vehicleFormSection" class="glass-card" hidden>
+    <div class="card-header">
+      <h2 id="vehicleFormTitle">Add Vehicle</h2>
+      <p class="card-desc">Enter vehicle specifications to enable health score monitoring and maintenance predictions</p>
+    </div>
+    <form id="vehicleForm" class="glass-form">
+      <input type="hidden" name="detection_source" id="detectionSourceInput" value="manual">
+      <input type="hidden" name="detection_confidence" id="detectionConfidenceInput" value="">
+
+      <!-- Vision Auto-Detection Upload Zone -->
+      <div class="vision-scan-section" id="visionScanSection">
+        <div class="vision-dropzone" id="visionDropzone">
+          <input type="file" id="visionPhotoInput" accept="image/jpeg,image/png,image/webp" capture="environment" class="sr-only">
+          <div class="vision-dropzone-content" id="visionDropzoneContent">
+            <div class="vision-icon-wrap">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                <circle cx="12" cy="13" r="4"></circle>
+              </svg>
+            </div>
+            <div class="vision-dropzone-text">
+              <strong>Upload or take a photo</strong>
+              <p>AI auto-identifies vehicle make, model &amp; specifications</p>
+            </div>
+            <button type="button" class="btn-primary-soft btn-sm" id="visionBrowseBtn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              <span>Choose Photo</span>
+            </button>
+          </div>
+
+          <!-- Preview & Scanning state -->
+          <div class="vision-preview-wrap" id="visionPreviewWrap" hidden>
+            <img id="visionPhotoThumb" class="vision-thumb-img" alt="Uploaded vehicle photo">
+            <button type="button" class="vision-thumb-remove" id="visionRemovePhotoBtn" title="Remove photo">✕</button>
+          </div>
+
+          <div class="vision-scanning-overlay" id="visionScanningOverlay" hidden>
+            <div class="vision-scanning-laser"></div>
+            <div class="vision-spinner"></div>
+            <span class="vision-scan-text">Analyzing vehicle optics &amp; identifying model...</span>
+          </div>
+        </div>
+
+        <!-- Vision Results Bar (Chip, Candidates, or Fallback) -->
+        <div class="vision-results-wrap" id="visionResultsWrap" hidden>
+          <div class="vision-chip-banner" id="visionChipBanner" hidden>
+            <span class="vision-chip-icon">✨</span>
+            <span class="vision-chip-text" id="visionChipText">Detected: Hyundai Creta (2020–2023) · 93% match</span>
+            <button type="button" class="vision-chip-clear" id="visionChipClear" title="Clear auto-fill">×</button>
+          </div>
+
+          <div class="vision-candidates-box" id="visionCandidatesBox" hidden>
+            <span class="vision-candidates-title">Select your vehicle model:</span>
+            <div class="vision-candidates-grid" id="visionCandidatesGrid"></div>
+          </div>
+
+          <div class="vision-fallback-msg" id="visionFallbackMsg" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+            <span id="visionFallbackText">Couldn't identify this vehicle. Please enter details manually.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="manual-form-divider">
+        <span>Vehicle Specifications</span>
+      </div>
+
+      <label>
+        <span>Brand</span>
+        <input name="brand" id="vehicleBrandInput" required placeholder="e.g. Honda, Hyundai, Toyota">
+      </label>
+      <label>
+        <span>Model</span>
+        <input name="model" id="vehicleModelInput" required placeholder="e.g. Activa, Creta, Swift">
+      </label>
+      <label>
+        <div class="field-label-row">
+          <span>Year</span>
+          <span id="yearRangeHint" class="muted text-xs" hidden></span>
+        </div>
+        <div class="year-input-row">
+          <input name="year" id="vehicleYearInput" type="number" required min="1980" placeholder="e.g. 2021">
+          <select id="yearRangeSelect" class="year-dropdown" hidden aria-label="Select year from detected range"></select>
+        </div>
+      </label>
+      <label>
+        <span>Fuel Type</span>
+        <select name="fuel_type" id="vehicleFuelSelect">
+          <option value="petrol">Petrol</option>
+          <option value="diesel">Diesel</option>
+          <option value="cng">CNG</option>
+          <option value="ev">Electric (EV)</option>
+        </select>
+      </label>
+      <label id="mileageField">
+        <div class="field-label-row">
+          <span>Current Odometer Reading (km)</span>
+          <label class="btn-ghost btn-xs odo-scan-btn" for="odometerPhotoFile" id="odoScanLabel" title="Scan dashboard odometer from photo">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+            <span id="odoScanBtnText">Scan Odometer</span>
+          </label>
+          <input type="file" id="odometerPhotoFile" accept="image/*" capture="environment" class="sr-only">
+        </div>
+        <input name="current_mileage" id="currentMileageInput" type="number" min="0" required placeholder="e.g. 45000">
+        <div id="odoScanStatus" class="odo-status-chip" hidden></div>
+      </label>
+      <div class="form-image-group">
+        <label>
+          <span>Vehicle Photo (Optional — auto-matched if empty)</span>
+          <div class="image-input-flex">
+            <input name="image_url" id="vehicleImageInput" placeholder="Paste custom image URL or use file upload below">
+            <label class="btn-ghost file-upload-btn" for="vehicleImageFile">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              <span>Upload Photo</span>
+            </label>
+            <input type="file" id="vehicleImageFile" accept="image/*" class="sr-only">
+          </div>
+        </label>
+        <div class="form-image-preview-box">
+          <div class="preview-img-wrap">
+            <img id="formImagePreview" src="images/vehicles/default_car.jpg" alt="Preview of selected vehicle" onerror="this.onerror=null;this.src='images/vehicles/default_car.jpg';">
+          </div>
+          <span class="preview-caption muted" id="formImageCaption">Auto-matched from vehicle model</span>
+        </div>
+      </div>
+      <div class="row form-actions">
+        <button type="submit" class="btn-primary">Save Vehicle</button>
+        <button type="button" id="cancelVehicle" class="btn-ghost">Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Empty State -->
+  <section id="emptyState" class="glass-card empty-state" hidden>
+    <div class="empty-icon-wrap">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2.1 11.2 2 11.6 2 12v4c0 .6.4 1 1 1h2"></path>
+        <circle cx="7" cy="17" r="2"></circle>
+        <path d="M9 17h6"></path>
+        <circle cx="17" cy="17" r="2"></circle>
+      </svg>
+    </div>
+    <h2>No vehicles added yet</h2>
+    <p class="muted">Add your first vehicle to calculate health scores and log maintenance.</p>
+  </section>
+
+  <div id="vehicleView" hidden>
+    <!-- Dashboard Tab -->
+    <section id="tab-dashboard" class="tab-panel active">
+      <!-- Selected Vehicle Hero Showcase Card (Displays vehicle image right beside calculation metrics) -->
+      <div class="vehicle-showcase-hero glass-card" id="vehicleShowcaseHero">
+        <div class="vehicle-showcase-media">
+          <div class="vehicle-showcase-img-wrap">
+            <img id="dashVehicleImg" class="vehicle-showcase-photo" src="images/vehicles/default_car.jpg" alt="Selected vehicle image" onerror="this.onerror=null;this.src='images/vehicles/default_car.jpg';">
+            <div class="vehicle-showcase-tag">
+              <span class="pulse-indicator"></span>
+              <span id="dashVehicleImgTag">Selected Vehicle</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="vehicle-showcase-content">
+          <div class="showcase-top-row">
+            <div class="showcase-title-block">
+              <span class="chip-accent" id="dashHeroCategory">CALCULATION PROFILE</span>
+              <h2 id="dashHeroTitle" class="showcase-title">—</h2>
+              <p id="dashHeroSubtitle" class="showcase-subtitle muted">—</p>
+            </div>
+            <div class="showcase-health-pill" id="dashHeroHealthPill">
+              <span class="hero-health-label">HEALTH SCORE</span>
+              <div class="hero-health-val font-mono"><span id="dashHeroScore">--</span><small>/100</small></div>
+              <span id="dashHeroBand" class="hero-health-grade">--</span>
+            </div>
+          </div>
+
+          <div class="vehicle-summary-bar">
+            <div class="summary-pill">
+              <span class="pill-label">Vehicle</span>
+              <span class="pill-val" id="dashVehicleTag">—</span>
+            </div>
+            <div class="summary-pill">
+              <span class="pill-label">Odometer</span>
+              <span class="pill-val font-mono" id="dashOdoTag">— km</span>
+            </div>
+            <div class="summary-pill">
+              <span class="pill-label">Est. Monthly Driving</span>
+              <span class="pill-val font-mono" id="dashUsageTag">~1,000 km/mo</span>
+            </div>
+            <div class="summary-pill">
+              <span class="pill-label">Fuel Type</span>
+              <span class="pill-val" id="dashFuelTag">—</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dashboard-grid">
+        <!-- Main Health Gauge Card -->
+        <div class="glass-card score-card">
+          <div class="card-header">
+            <h3>Overall Health Score</h3>
+            <p class="card-desc">Weighted score based on service compliance, wear, and reported symptoms</p>
+          </div>
+          <div class="gauge-container">
+            <canvas id="healthGauge" width="220" height="220"></canvas>
+            <div class="gauge-label">
+              <span id="healthScore" class="score-value font-mono">--</span>
+              <span class="score-denom">/ 100</span>
+              <span id="healthBand" class="score-band">--</span>
+            </div>
+          </div>
+          <div class="score-factors" id="scoreFactors"></div>
+        </div>
+
+        <!-- Component Health Radar -->
+        <div class="glass-card component-breakdown">
+          <div class="card-header">
+            <h3>Component Health</h3>
+            <p class="card-desc">Condition ratings for individual mechanical and electrical subsystems</p>
+          </div>
+          <div id="componentBars" class="component-matrix"></div>
+        </div>
+      </div>
+
+      <div class="dashboard-grid second-row">
+        <!-- Upcoming Maintenance -->
+        <div class="glass-card upcoming-maintenance">
+          <div class="card-header">
+            <h3>Upcoming Maintenance</h3>
+            <p class="card-desc">Scheduled items due based on distance or time interval</p>
+          </div>
+          <div id="upcomingList" class="maintenance-stream"></div>
+        </div>
+
+        <!-- Active Alerts -->
+        <div class="glass-card active-alerts">
+          <div class="card-header">
+            <h3>Active Alerts</h3>
+            <p class="card-desc">Advisories requiring your attention</p>
+          </div>
+          <div id="alertsList" class="alerts-stream"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Vehicle Profile Tab -->
+    <section id="tab-profile" class="tab-panel">
+      <div class="glass-card profile-card">
+        <div class="profile-hero">
+          <div class="profile-hero-media">
+            <img id="profileVehicleImg" class="profile-hero-img" src="images/vehicles/default_car.jpg" alt="Selected vehicle profile image" onerror="this.onerror=null;this.src='images/vehicles/default_car.jpg';">
+          </div>
+          <div class="profile-meta-block">
+            <span class="chip-accent">ACTIVE PROFILE</span>
+            <h2 id="vName" class="profile-title"></h2>
+            <p id="vMeta" class="profile-subtitle"></p>
+          </div>
+          <div class="odo-display">
+            <span class="odo-label">CURRENT MILEAGE</span>
+            <div class="odo-readout font-mono"><span id="vKm"></span><small>km</small></div>
+          </div>
+        </div>
+
+        <div class="odo-update-box">
+          <h4>Update Odometer Reading</h4>
+          <p class="muted">Enter the latest reading from your odometer to keep maintenance schedules accurate.</p>
+          <form id="mileageForm" class="inline-form">
+            <input name="mileage" type="number" min="0" required placeholder="New odometer reading (km)" aria-label="New mileage reading">
+            <button type="submit" class="btn-primary">Update Mileage</button>
+          </form>
+        </div>
+
+        <div class="row profile-actions">
+          <button id="editVehicleBtn" class="btn-ghost">Edit Vehicle Details</button>
+          <button id="deleteVehicleBtn" class="btn-danger">Delete Active Vehicle</button>
+        </div>
+      </div>
+
+      <!-- Manage All Previously Uploaded Vehicles -->
+      <div class="glass-card">
+        <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <div>
+            <h2>Manage All Uploaded Vehicles</h2>
+            <p class="card-desc">View, switch between, or delete any vehicle previously uploaded</p>
+          </div>
+          <span class="chip-accent font-mono" id="vehicleCountBadge">0 VEHICLES</span>
+        </div>
+        <div id="allVehiclesList" class="vehicles-management-grid"></div>
+      </div>
+    </section>
+
+    <!-- Services Tab -->
+    <section id="tab-services" class="tab-panel">
+      <div class="glass-card">
+        <div class="card-header">
+          <h2>Log a Service</h2>
+          <p class="card-desc">Record completed maintenance, oil changes, inspections or repairs</p>
+        </div>
+        <form id="serviceForm" class="glass-form">
+          <label>
+            <span>Service Type</span>
+            <select name="type" id="typeSelect"></select>
+          </label>
+          <label>
+            <span>Date</span>
+            <input name="date" type="date" required>
+          </label>
+          <label>
+            <span>Mileage at Service (km)</span>
+            <input name="mileage" type="number" min="0" required placeholder="e.g. 40000">
+          </label>
+          <label>
+            <span>Cost (₹, optional)</span>
+            <input name="cost" type="number" min="0" placeholder="e.g. 2500">
+          </label>
+          <label class="wide">
+            <span>Notes (optional)</span>
+            <input name="notes" placeholder="e.g. Replaced oil filter, engine oil changed, checked brakes">
+          </label>
+          <div class="row">
+            <button type="submit" id="serviceSubmitBtn" class="btn-primary">Add Service</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="glass-card">
+        <div class="card-header">
+          <h2>Service History</h2>
+          <p class="card-desc">Recorded maintenance timeline</p>
+        </div>
+        <ol id="timeline" class="clean-timeline"></ol>
+        <p id="noServices" class="muted" hidden>No services recorded. Add the last service you remember to start tracking wear accurately.</p>
+      </div>
+    </section>
+
+    <!-- Symptoms Tab -->
+    <section id="tab-symptoms" class="tab-panel">
+      <div class="glass-card">
+        <div class="symptom-vehicle-banner" id="symptomVehicleBanner">
+          <div class="symptom-banner-media">
+            <img id="symptomVehicleImg" class="symptom-banner-img" src="images/vehicles/default_car.jpg" alt="Vehicle being analyzed for problems" onerror="this.onerror=null;this.src='images/vehicles/default_car.jpg';">
+          </div>
+          <div class="symptom-banner-info">
+            <span class="chip-accent">DIAGNOSTIC TARGET</span>
+            <h3 id="symptomVehicleName" class="symptom-vehicle-name">—</h3>
+            <p class="muted" id="symptomVehicleMeta">Calculating symptom causes, affected subsystems, and cost estimations for this specific vehicle</p>
+          </div>
+        </div>
+
+        <div class="card-header" style="margin-top: 20px;">
+          <h2>Symptom Check</h2>
+          <p class="card-desc">Describe what you are experiencing in plain language, or pick from common symptoms.</p>
+        </div>
+        
+        <div class="quick-symptoms-section">
+          <span class="section-label">Select common symptoms:</span>
+          <div class="symptom-chips" id="symptomChips"></div>
+        </div>
+        
+        <form id="symptomForm" class="symptom-input-form">
+          <label class="wide">
+            <span>Describe symptoms</span>
+            <textarea name="symptoms" rows="3" placeholder="e.g. Engine making unusual noise, brake feels weak, mileage decreased..."></textarea>
+          </label>
+          <div class="row">
+            <button type="submit" class="btn-primary">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              <span>Analyze Symptoms</span>
+            </button>
+          </div>
+        </form>
+        
+        <div id="safetyBanner" class="safety-banner" hidden></div>
+        
+        <div id="symptomResults" hidden>
+          <div class="card-header" style="margin-top:20px;">
+            <h3>Possible Causes &amp; Recommendations</h3>
+            <p class="card-desc">Identified based on symptom correlation with vehicle components</p>
+          </div>
+          <div id="diagnosisList" class="diagnosis-grid"></div>
+          <p class="muted disclaimer">⚠️ These are possible causes based on your description and not a confirmed diagnosis. Always consult a qualified mechanic for accurate inspection. Costs are estimates only — not exact quotations.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Predictions Tab -->
+    <section id="tab-predictions" class="tab-panel">
+      <div class="glass-card">
+        <div class="card-header">
+          <h2>Maintenance Predictions</h2>
+          <p class="card-desc">Estimated next due dates and component wear based on current mileage, vehicle age, and usage rate</p>
+        </div>
+        <div id="predictionsList" class="predictions-grid"></div>
+      </div>
+    </section>
+
+    <!-- Reminders Tab -->
+    <section id="tab-reminders" class="tab-panel">
+      <div class="glass-card">
+        <div class="card-header">
+          <h2>Active Reminders</h2>
+          <p class="card-desc">Upcoming and overdue maintenance alerts and annual safety renewals</p>
+        </div>
+        <div id="remindersList" class="reminders-grid"></div>
+      </div>
+    </section>
+
+    <!-- Report Tab -->
+    <section id="tab-report" class="tab-panel">
+      <div class="glass-card">
+        <div class="report-actions">
+          <button id="refreshReport" class="btn-ghost">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"></path><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+            <span>Refresh</span>
+          </button>
+          <button id="printReport" class="btn-primary">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
+            <span>Print / Save as PDF</span>
+          </button>
+        </div>
+        <div id="reportContent" class="report-canvas"></div>
+      </div>
+    </section>
+  </div>
+  </div> <!-- /#liveDashboard -->
+</main>
+
+<footer class="autopulse-footer">
+  <div class="footer-inner">
+    <div class="footer-top">
+      <span class="footer-brand">AUTOPULSE AI</span>
+      <button type="button" onclick="window.scrollTo({ top: 0, behavior: 'smooth' })" class="footer-back-top">Back to Top ↑</button>
+    </div>
+    <div class="footer-copy">© 2026 AutoPulse AI · A mini project by Syed</div>
+  </div>
+</footer>
+
+<script src="chart.min.js"></script>
+<script src="app.js"></script>
+<script>
+  // AutoPulse AI Theme Switcher Engine (Exact parity with AutoPulse AI landing page)
+  (function() {
+    const saved = localStorage.getItem('raum-theme') || localStorage.getItem('vh_theme') || 'neutral';
+    applyTheme(saved);
+
+    document.querySelectorAll('.theme-dot').forEach(btn => {
+      btn.onclick = function() {
+        const t = this.dataset.themeName;
+        applyTheme(t);
+        localStorage.setItem('raum-theme', t);
+        localStorage.setItem('vh_theme', t);
+      };
+    });
+
+    const toggleBtn = document.getElementById('themeToggleBtn');
+    if (toggleBtn) {
+      toggleBtn.onclick = function() {
+        const current = localStorage.getItem('raum-theme') || 'neutral';
+        const next = current === 'contrast' ? 'neutral' : 'contrast';
+        applyTheme(next);
+        localStorage.setItem('raum-theme', next);
+        localStorage.setItem('vh_theme', next);
+      };
+    }
+
+    function applyTheme(name) {
+      document.documentElement.classList.remove('theme-neutral', 'theme-pink', 'theme-green', 'theme-yellow', 'theme-contrast');
+      document.documentElement.classList.add('theme-' + name);
+      document.querySelectorAll('.theme-dot').forEach(b => {
+        if (b.dataset.themeName === name) b.classList.add('active');
+        else b.classList.remove('active');
+      });
+    }
+  })();
+</script>
+</body>
+</html>

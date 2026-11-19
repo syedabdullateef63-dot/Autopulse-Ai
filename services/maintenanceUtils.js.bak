@@ -1,0 +1,199 @@
+// services/maintenanceUtils.js — Shared maintenance helpers and accurate calendar math
+const db = require('../db');
+
+function addCalendarMonths(dateStr, months) {
+  if (!dateStr || isNaN(Date.parse(dateStr))) return null;
+  const d = new Date(dateStr + (dateStr.includes('T') ? '' : 'T00:00:00Z'));
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth();
+  const day = d.getUTCDate();
+  
+  const targetMonth = month + months;
+  const targetYear = year + Math.floor(targetMonth / 12);
+  const normalizedMonth = ((targetMonth % 12) + 12) % 12;
+  
+  // Last day of normalizedMonth in targetYear (handles leap years and variable month lengths)
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
+  const targetDay = Math.min(day, daysInTargetMonth);
+  
+  const result = new Date(Date.UTC(targetYear, normalizedMonth, targetDay));
+  return result.toISOString().slice(0, 10);
+}
+
+function diffCalendarMonths(dateStrEarlier, dateStrLater) {
+  if (!dateStrEarlier || !dateStrLater) return 0;
+  const d1 = new Date(dateStrEarlier + (dateStrEarlier.includes('T') ? '' : 'T00:00:00Z'));
+  const d2 = new Date(dateStrLater + (dateStrLater.includes('T') ? '' : 'T00:00:00Z'));
+  const yearDiff = d2.getUTCFullYear() - d1.getUTCFullYear();
+  const monthDiff = d2.getUTCMonth() - d1.getUTCMonth();
+  const dayDiff = (d2.getUTCDate() - d1.getUTCDate()) / 30.4375;
+  return yearDiff * 12 + monthDiff + dayDiff;
+}
+
+function normalizeServiceType(type) {
+  if (!type) return '';
+  const t = type.toLowerCase().trim().replace(/[-\s]+/g, '_');
+  const aliasMap = {
+    'oil_change': 'oil_change',
+    'oil': 'oil_change',
+    'engine_oil': 'oil_change',
+    'oil_service': 'oil_change',
+    
+    'brake_inspection': 'brake_inspection',
+    'brake_replacement': 'brake_inspection',
+    'brake_service': 'brake_inspection',
+    'brakes': 'brake_inspection',
+    'brake_pads': 'brake_inspection',
+    'brake_check': 'brake_inspection',
+    
+    'battery_check': 'battery_check',
+    'battery_replacement': 'battery_check',
+    'battery': 'battery_check',
+    'battery_service': 'battery_check',
+    
+    'tyre_rotation': 'tyre_rotation',
+    'tyre_change': 'tyre_rotation',
+    'tyre_service': 'tyre_rotation',
+    'tyres': 'tyre_rotation',
+    'tire_rotation': 'tyre_rotation',
+    'tire_change': 'tyre_rotation',
+    'tires': 'tyre_rotation',
+    
+    'filter_change': 'filter_change',
+    'filters': 'filter_change',
+    'air_filter': 'filter_change',
+    'cabin_filter': 'filter_change',
+    'filter_service': 'filter_change',
+    
+    'coolant_check': 'coolant_check',
+    'coolant': 'coolant_check',
+    'coolant_flush': 'coolant_check',
+    'coolant_replacement': 'coolant_check',
+    
+    'spark_plugs': 'spark_plugs',
+    'spark_plug': 'spark_plugs',
+    'plugs': 'spark_plugs',
+    
+    'general_service': 'general_service',
+    'periodic_service': 'general_service',
+    'full_service': 'general_service',
+    'major_repair': 'major_repair'
+  };
+  return aliasMap[t] || t;
+}
+
+function getLatestServicesByType(vehicleId) {
+  const services = db.prepare('SELECT * FROM service_records WHERE vehicle_id = ? ORDER BY date ASC, mileage ASC').all(vehicleId);
+  const latest = {};
+
+  function consider(comp, s) {
+    const cur = latest[comp];
+    if (!cur || s.date > cur.date || (s.date === cur.date && s.mileage > cur.mileage)) {
+      latest[comp] = s;
+    }
+  }
+
+  for (const s of services) {
+    const norm = normalizeServiceType(s.type);
+    consider(norm, s);
+    if (s.type !== norm) {
+      consider(s.type, s);
+    }
+    
+    // Do not assume that a general service included replacement or inspection of every component.
+    // Attribute to specific components ONLY if explicitly mentioned in service notes.
+    if (norm === 'general_service' && s.notes) {
+      const lowerNotes = s.notes.toLowerCase();
+      if (lowerNotes.includes('oil')) consider('oil_change', s);
+      if (lowerNotes.includes('filter')) consider('filter_change', s);
+      if (lowerNotes.includes('brake')) consider('brake_inspection', s);
+      if (lowerNotes.includes('battery')) consider('battery_check', s);
+      if (lowerNotes.includes('coolant')) consider('coolant_check', s);
+      if (lowerNotes.includes('tyre') || lowerNotes.includes('tire')) consider('tyre_rotation', s);
+      if (lowerNotes.includes('spark')) consider('spark_plugs', s);
+    }
+  }
+  return latest;
+}
+
+function getVehicleCategory(vehicle) {
+  if (!vehicle) return 'car';
+  const model = (vehicle.model || '').toLowerCase();
+  const brand = (vehicle.brand || '').toLowerCase();
+  const twoWheelers = ['activa', 'jupiter', 'scooter', 'pulsar', 'splendor', 'shine', 'bullet', 'classic', 'apache', 'duke', 'platina', 'access', 'dio', 'passion', 'hero', 'bajaj', 'tvs', 'royal enfield', 'yamaha', 'scooty'];
+  if (twoWheelers.some(tw => model.includes(tw) || brand.includes(tw))) {
+    return 'two-wheeler';
+  }
+  return 'car';
+}
+
+const COMPONENT_COST_MAP = {
+  'oil_change': ['oil_change', 'engine_repair'],
+  'brake_inspection': ['brake_inspection', 'brake_pads', 'brake_discs'],
+  'battery_check': ['battery_check', 'battery'],
+  'tyre_rotation': ['tyre_rotation', 'tyres'],
+  'filter_change': ['filter_change'],
+  'coolant_check': ['coolant_check', 'coolant'],
+  'spark_plugs': ['spark_plugs'],
+  'chain_sprocket': ['chain_sprocket']
+};
+
+function getCostRange(component, vehicleCategory = 'car') {
+  const candidates = COMPONENT_COST_MAP[component] || [component];
+  let found = null;
+  for (const c of candidates) {
+    const cost = db.prepare('SELECT cost_min, cost_max FROM cost_table WHERE component = ? AND vehicle_category = ?')
+      .get(c, vehicleCategory);
+    if (cost && cost.cost_max > 0) {
+      found = cost;
+      break;
+    }
+  }
+  if (!found) {
+    for (const c of candidates) {
+      const cost = db.prepare('SELECT cost_min, cost_max FROM cost_table WHERE component = ?')
+        .get(c);
+      if (cost && cost.cost_max > 0) {
+        found = cost;
+        break;
+      }
+    }
+  }
+
+  if (found && found.cost_max > 0) {
+    return {
+      cost_min: found.cost_min,
+      cost_max: found.cost_max,
+      currency: 'INR (₹)',
+      formatted: `₹${found.cost_min.toLocaleString('en-IN')} – ₹${found.cost_max.toLocaleString('en-IN')}`,
+      source: 'Authorized OEM & Multi-Brand Service Benchmark 2026',
+      date: '2026-10',
+      labourIncluded: true,
+      taxesIncluded: false,
+      status: 'Estimate available',
+      disclaimer: 'Standard labour & OEM parts included; excludes 18% GST and workshop-specific surcharges.'
+    };
+  }
+
+  return {
+    cost_min: null,
+    cost_max: null,
+    currency: 'INR (₹)',
+    formatted: 'Estimate unavailable — obtain a quotation.',
+    source: null,
+    date: null,
+    labourIncluded: false,
+    taxesIncluded: false,
+    status: 'Estimate unavailable — obtain a quotation.',
+    disclaimer: 'Workshop quotation required for this vehicle-specific procedure.'
+  };
+}
+
+module.exports = {
+  addCalendarMonths,
+  diffCalendarMonths,
+  normalizeServiceType,
+  getLatestServicesByType,
+  getVehicleCategory,
+  getCostRange
+};

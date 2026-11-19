@@ -1,0 +1,663 @@
+// services/healthScore.js — Rule-based health score calculation
+const db = require('../db');
+
+const COMPONENT_WEIGHTS = {
+  service_compliance: 0.30,
+  component_wear: 0.35,
+  symptom_severity: 0.20,
+  vehicle_age_mileage: 0.15
+};
+
+function getVehicle(vehicleId) {
+  return db.prepare('SELECT * FROM vehicles WHERE id = ?').get(vehicleId);
+}
+
+function getServiceHistory(vehicleId) {
+  return db.prepare('SELECT * FROM service_records WHERE vehicle_id = ? ORDER BY date ASC, mileage ASC').all(vehicleId);
+}
+
+function getMileageLogs(vehicleId) {
+  return db.prepare('SELECT * FROM mileage_logs WHERE vehicle_id = ? ORDER BY logged_at ASC').all(vehicleId);
+}
+
+function getMaintenanceRules(fuelType) {
+  return db.prepare('SELECT * FROM maintenance_rules WHERE fuel_type = ?').all(fuelType);
+}
+
+const {
+  addCalendarMonths,
+  diffCalendarMonths,
+  normalizeServiceType,
+  getLatestServicesByType
+} = require('./maintenanceUtils');
+
+function calculateUsageRateDetailed(vehicleId) {
+  const vehicle = getVehicle(vehicleId);
+  if (!vehicle) {
+    return {
+      rate: 1000,
+      dailyRate: 32.9,
+      isEstimated: true,
+      status: 'Estimated — insufficient historical data',
+      explanation: 'Vehicle profile not found.',
+      dataPointsCount: 0,
+      hasInconsistency: false
+    };
+  }
+
+  const logs = getMileageLogs(vehicleId);
+  const services = getServiceHistory(vehicleId);
+
+  // Collect all dated odometer entries
+  const rawPoints = [];
+  for (const l of logs) {
+    if (l.mileage != null && l.logged_at) {
+      rawPoints.push({
+        date: l.logged_at.slice(0, 10),
+        time: new Date(l.logged_at).getTime(),
+        mileage: l.mileage,
+        source: 'mileage_log'
+      });
+    }
+  }
+  for (const s of services) {
+    if (s.mileage != null && s.date) {
+      rawPoints.push({
+        date: s.date.slice(0, 10),
+        time: new Date(s.date + 'T00:00:00Z').getTime(),
+        mileage: s.mileage,
+        source: 'service_record'
+      });
+    }
+  }
+  // Include the current vehicle mileage if updated_at is available
+  if (vehicle.current_mileage != null && vehicle.updated_at) {
+    rawPoints.push({
+      date: vehicle.updated_at.slice(0, 10),
+      time: new Date(vehicle.updated_at).getTime(),
+      mileage: vehicle.current_mileage,
+      source: 'current_odometer'
+    });
+  }
+
+  // Deduplicate points with same date and mileage
+  const uniquePoints = [];
+  const seenKey = new Set();
+  for (const p of rawPoints) {
+    if (isNaN(p.time) || isNaN(p.mileage)) continue;
+    const key = `${p.date}:${p.mileage}`;
+    if (!seenKey.has(key)) {
+      seenKey.add(key);
+      uniquePoints.push(p);
+    }
+  }
+
+  // Sort chronologically
+  uniquePoints.sort((a, b) => a.time - b.time || a.mileage - b.mileage);
+
+  // Check for odometer inconsistency / rollbacks
+  let hasInconsistency = false;
+  let inconsistencyNote = '';
+  for (let i = 1; i < uniquePoints.length; i++) {
+    if (uniquePoints[i].time > uniquePoints[i - 1].time && uniquePoints[i].mileage < uniquePoints[i - 1].mileage) {
+      hasInconsistency = true;
+      inconsistencyNote = `Inconsistent odometer reading detected: mileage decreased from ${uniquePoints[i - 1].mileage.toLocaleString()} km on ${uniquePoints[i - 1].date} to ${uniquePoints[i].mileage.toLocaleString()} km on ${uniquePoints[i].date}.`;
+      break;
+    }
+  }
+
+  // Need at least 2 distinct points separated by at least 14 days for reliable historical rate
+  if (uniquePoints.length >= 2) {
+    const first = uniquePoints[0];
+    const last = uniquePoints[uniquePoints.length - 1];
+    const daysDiff = (last.time - first.time) / (1000 * 60 * 60 * 24);
+    const kmDiff = last.mileage - first.mileage;
+
+    if (daysDiff >= 14 && kmDiff > 0 && !hasInconsistency) {
+      const monthsDiff = daysDiff / 30.4375;
+      const calculatedRate = Math.max(50, Math.round(kmDiff / monthsDiff));
+      const dailyRate = Math.round((kmDiff / daysDiff) * 10) / 10;
+
+      let explanation = `Calculated from ${uniquePoints.length} dated odometer readings spanning ${Math.round(daysDiff)} days (${kmDiff.toLocaleString()} km recorded from ${first.date} to ${last.date}).`;
+      if (calculatedRate > 4000) {
+        explanation += ` High usage pattern detected (~${dailyRate} km/day).`;
+      }
+
+      return {
+        rate: calculatedRate,
+        dailyRate,
+        isEstimated: false,
+        status: 'Calculated from actual dated odometer readings',
+        explanation,
+        dataPointsCount: uniquePoints.length,
+        daysSpan: Math.round(daysDiff),
+        kmSpan: kmDiff,
+        hasInconsistency: false
+      };
+    }
+  }
+
+  // Insufficient history or inconsistent data:
+  // Calculate benchmark usage from vehicle registration age if possible
+  const currentYear = new Date().getFullYear();
+  const vehicleAgeYears = Math.max(0.5, currentYear - (vehicle.year || currentYear));
+  let benchmarkRate = 1000;
+  if (vehicle.current_mileage > 0) {
+    const ageMonths = vehicleAgeYears * 12;
+    benchmarkRate = Math.min(2500, Math.max(600, Math.round(vehicle.current_mileage / ageMonths)));
+  }
+
+  let statusReason = 'Estimated — insufficient historical data';
+  let explanation = `Insufficient dated odometer logs (minimum 14 days of recorded driving required). Baseline benchmark of ${benchmarkRate.toLocaleString()} km/month applied based on vehicle age (${vehicleAgeYears.toFixed(1)} yrs) and current mileage (${vehicle.current_mileage.toLocaleString()} km).`;
+
+  if (hasInconsistency) {
+    statusReason = 'Flagged — inconsistent historical data';
+    explanation = `${inconsistencyNote} Fallback estimate of ${benchmarkRate.toLocaleString()} km/month applied pending verification.`;
+  }
+
+  return {
+    rate: benchmarkRate,
+    dailyRate: Math.round((benchmarkRate / 30.4375) * 10) / 10,
+    isEstimated: true,
+    status: statusReason,
+    explanation,
+    dataPointsCount: uniquePoints.length,
+    hasInconsistency
+  };
+}
+
+function calculateUsageRate(vehicleId) {
+  return calculateUsageRateDetailed(vehicleId).rate;
+}
+
+function calculateServiceComplianceScore(vehicle) {
+  const rules = getMaintenanceRules(vehicle.fuel_type);
+  const latestServices = getLatestServicesByType(vehicle.id);
+  const currentMileage = vehicle.current_mileage;
+  const now = new Date();
+  
+  const applicableRules = rules.filter(r => r.interval_km > 0 || r.interval_months > 0);
+  if (applicableRules.length === 0) return { score: 100, issues: [] };
+  
+  let totalPenalty = 0;
+  const overdueIssues = [];
+  let overdueCount = 0;
+  const hasRecordedServices = Object.keys(latestServices).length > 0;
+  
+  for (const rule of applicableRules) {
+    const service = latestServices[rule.component];
+    // ONLY calculate overdue if a service history was actually recorded
+    if (service) {
+      let kmOverdue = 0;
+      let monthsOverdue = 0;
+      
+      if (rule.interval_km > 0) {
+        const nextDueKm = service.mileage + rule.interval_km;
+        if (currentMileage > nextDueKm) {
+          kmOverdue = currentMileage - nextDueKm;
+        }
+      }
+      
+      if (rule.interval_months > 0 && service.date) {
+        const nextDueDate = addCalendarMonths(service.date, rule.interval_months);
+        if (nextDueDate && now.toISOString().slice(0, 10) > nextDueDate) {
+          monthsOverdue = Math.max(0, diffCalendarMonths(nextDueDate, now.toISOString().slice(0, 10)));
+        }
+      }
+      
+      if (kmOverdue > 0 || monthsOverdue > 0) {
+        overdueCount++;
+        const kmDeduction = rule.interval_km > 0 ? (kmOverdue / rule.interval_km) * 40 : 0;
+        const monthsDeduction = rule.interval_months > 0 ? (monthsOverdue / rule.interval_months) * 30 : 0;
+        const penalty = Math.min(50, Math.max(kmDeduction, monthsDeduction));
+        totalPenalty += penalty;
+        
+        let overdueDesc = '';
+        const moInt = Math.round(monthsOverdue);
+        const moStr = moInt === 1 ? '1 month' : `${moInt} months`;
+        const kmInt = Math.round(kmOverdue);
+        const kmStr = kmInt === 1 ? '1 km' : `${kmInt.toLocaleString()} km`;
+
+        if (kmOverdue > 0 && monthsOverdue > 0) {
+          overdueDesc = `${kmStr} / ${moStr}`;
+        } else if (kmOverdue > 0) {
+          overdueDesc = kmStr;
+        } else {
+          overdueDesc = moStr;
+        }
+
+        const compLabel = rule.component.replace(/_/g, ' ');
+        const capitalizedComp = compLabel.charAt(0).toUpperCase() + compLabel.slice(1);
+
+        overdueIssues.push({
+          key: `overdue_${rule.component}`,
+          component: rule.component,
+          rawWeight: penalty,
+          reason: `${capitalizedComp} is overdue by ${overdueDesc}`
+        });
+      }
+    }
+  }
+  
+  let score = 100;
+  if (overdueCount > 0) {
+    score = Math.max(20, Math.round(100 - totalPenalty));
+  } else if (!hasRecordedServices) {
+    // If no service history recorded yet, use neutral healthy score
+    score = 90;
+    if (currentMileage > 5000) {
+      overdueIssues.push({
+        key: 'no_service_history',
+        component: 'service_compliance',
+        rawWeight: 10,
+        reason: 'No recorded service history'
+      });
+    }
+  }
+  
+  return { score, issues: overdueIssues };
+}
+
+function getRecentDiagnoses(vehicleId) {
+  try {
+    // Query diagnoses ONLY from the latest active symptom report for this vehicle
+    return db.prepare(`
+      SELECT d.cause, d.component, d.urgency, d.confidence, sr.created_at
+      FROM diagnoses d
+      JOIN symptom_reports sr ON d.report_id = sr.id
+      WHERE sr.vehicle_id = ?
+        AND sr.id = (SELECT id FROM symptom_reports WHERE vehicle_id = ? ORDER BY created_at DESC, id DESC LIMIT 1)
+      ORDER BY d.confidence DESC
+    `).all(vehicleId, vehicleId);
+  } catch (e) {
+    return [];
+  }
+}
+
+function calculateComponentWearScore(vehicle, recentDiagnoses = []) {
+  const rules = getMaintenanceRules(vehicle.fuel_type);
+  const latestServices = getLatestServicesByType(vehicle.id);
+  const currentMileage = vehicle.current_mileage;
+  const vehicleAge = Math.max(0, new Date().getFullYear() - vehicle.year);
+  const now = new Date();
+  
+  const componentScores = {};
+  
+  // Base age/mileage mild wear
+  const generalAgeWear = Math.min(6, vehicleAge * 0.6);
+  const generalMileageWear = Math.min(6, (currentMileage / 150000) * 6);
+  
+  // Helper to evaluate component condition (does not duplicate factors, only updates component bars)
+  function evaluateComponent(compName, relatedRules, baseline = 98) {
+    let score = baseline - generalAgeWear - generalMileageWear;
+    
+    // Check overdue or wear from service history
+    for (const ruleName of relatedRules) {
+      const service = latestServices[ruleName];
+      const rule = rules.find(r => r.component === ruleName);
+      if (service && rule) {
+        let kmOverdue = 0;
+        let monthsOverdue = 0;
+        
+        if (rule.interval_km > 0) {
+          const nextDueKm = service.mileage + rule.interval_km;
+          if (currentMileage > nextDueKm) kmOverdue = currentMileage - nextDueKm;
+        }
+        if (rule.interval_months > 0 && service.date) {
+          const nextDueDate = addCalendarMonths(service.date, rule.interval_months);
+          if (nextDueDate && now.toISOString().slice(0, 10) > nextDueDate) {
+            monthsOverdue = Math.max(0, diffCalendarMonths(nextDueDate, now.toISOString().slice(0, 10)));
+          }
+        }
+        
+        if (kmOverdue > 0 || monthsOverdue > 0) {
+          const ded = Math.min(25, Math.max((kmOverdue / rule.interval_km) * 20, (monthsOverdue / rule.interval_months) * 15));
+          score -= ded;
+        } else if (rule.interval_km > 0) {
+          // Normal wear between services
+          const kmSince = currentMileage - service.mileage;
+          const wearDed = Math.min(8, (kmSince / rule.interval_km) * 8);
+          score -= wearDed;
+        }
+      }
+    }
+    
+    // Adjust individual component health score for active symptoms on this component
+    const compDiagnoses = recentDiagnoses.filter(d => d.component === compName);
+    if (compDiagnoses.length > 0) {
+      const urgencyRank = { High: 3, Medium: 2, Low: 1 };
+      compDiagnoses.sort((a, b) => (urgencyRank[b.urgency] || 0) - (urgencyRank[a.urgency] || 0) || b.confidence - a.confidence);
+      const primaryDiag = compDiagnoses[0];
+      
+      if (primaryDiag.urgency === 'High' && ['cooling', 'brakes', 'engine', 'steering'].includes(compName)) {
+        // High severity safety-critical fault drops the affected component to critical level (25-30%)
+        score = Math.min(score - 60, 28);
+      } else {
+        const dedMap = { High: 35, Medium: 18, Low: 8 };
+        const ded = dedMap[primaryDiag.urgency] || 10;
+        score -= ded;
+      }
+    }
+
+    if (compName === 'engine' && recentDiagnoses.some(d => d.component === 'cooling' && d.urgency === 'High')) {
+      // Secondary thermal stress on engine from active cooling fault (overheating / coolant leak)
+      score = Math.min(score, 58);
+    }
+
+    if (relatedRules.length > 0 && relatedRules.every(r => !latestServices[r]) && currentMileage > 35000) {
+      // Component has no recorded service history on a vehicle with significant mileage;
+      // cannot claim 95%+ pristine condition without evidence.
+      score = Math.min(score, 78);
+    }
+    
+    return Math.max(20, Math.min(100, Math.round(score)));
+  }
+  
+  // Component evaluations:
+  componentScores.engine = evaluateComponent('engine', ['oil_change', 'filter_change', 'spark_plugs']);
+  componentScores.brakes = evaluateComponent('brakes', ['brake_inspection']);
+  componentScores.battery = evaluateComponent('battery', ['battery_check']);
+  componentScores.tyres = evaluateComponent('tyres', ['tyre_rotation']);
+  componentScores.fluids_filters = evaluateComponent('fluids_filters', ['filter_change', 'coolant_check']);
+  componentScores.cooling = evaluateComponent('cooling', ['coolant_check']);
+  componentScores.transmission = evaluateComponent('transmission', []);
+  componentScores.suspension = evaluateComponent('suspension', []);
+  componentScores.ac = evaluateComponent('ac', []);
+  
+  const values = Object.values(componentScores);
+  const avgScore = Math.round(values.reduce((a, b) => a + b, 0) / values.length);
+  
+  return { score: avgScore, breakdown: componentScores };
+}
+
+function calculateSymptomSeverityScore(vehicleId, recentDiagnoses = []) {
+  const latestReport = db.prepare('SELECT * FROM symptom_reports WHERE vehicle_id = ? ORDER BY created_at DESC, id DESC LIMIT 1').get(vehicleId);
+  if (!latestReport || !recentDiagnoses || recentDiagnoses.length === 0) {
+    return { score: 100, issues: [] };
+  }
+  
+  // Group by distinct component to avoid double-counting multiple potential causes for one symptom check
+  const compMap = {};
+  const urgencyRank = { High: 3, Medium: 2, Low: 1 };
+  for (const d of recentDiagnoses) {
+    if (!compMap[d.component] || (urgencyRank[d.urgency] || 0) > (urgencyRank[compMap[d.component].urgency] || 0)) {
+      compMap[d.component] = d;
+    }
+  }
+  
+  let totalDeductions = 0;
+  const symptomIssues = [];
+  
+  for (const [comp, d] of Object.entries(compMap)) {
+    const severityMap = { High: 25, Medium: 15, Low: 8 };
+    const rawWeight = severityMap[d.urgency] || 10;
+    totalDeductions += rawWeight;
+    symptomIssues.push({
+      key: `symptom_${comp}`,
+      component: comp,
+      rawWeight,
+      reason: `Active symptom: ${d.cause} (${d.urgency})`
+    });
+  }
+  
+  const score = Math.max(25, Math.round(100 - Math.min(75, totalDeductions)));
+  return { score, issues: symptomIssues };
+}
+
+function calculateVehicleAgeMileageScore(vehicle) {
+  const vehicleAge = Math.max(0, new Date().getFullYear() - vehicle.year);
+  const currentMileage = vehicle.current_mileage;
+  
+  // Typical lifespan benchmark: 20 years, 200,000 km
+  const ageScore = Math.max(20, 100 - (vehicleAge / 20) * 80);
+  const mileageScore = Math.max(20, 100 - (currentMileage / 200000) * 80);
+  
+  const score = Math.round((ageScore + mileageScore) / 2);
+  const issues = [];
+  if (vehicleAge >= 8) {
+    const rawWeight = Math.min(30, (vehicleAge - 7) * 4);
+    issues.push({
+      key: 'vehicle_age',
+      component: 'age',
+      rawWeight,
+      reason: `Vehicle age: ${vehicleAge} years`
+    });
+  }
+  if (currentMileage >= 80000) {
+    const rawWeight = Math.min(30, ((currentMileage - 80000) / 20000) * 6);
+    issues.push({
+      key: 'vehicle_mileage',
+      component: 'mileage',
+      rawWeight,
+      reason: `High mileage: ${currentMileage.toLocaleString()} km`
+    });
+  }
+  
+  return { score, issues };
+}
+
+function calculateHealthScore(vehicleId) {
+  const vehicle = getVehicle(vehicleId);
+  if (!vehicle) throw new Error('Vehicle not found');
+  
+  const recentDiagnoses = getRecentDiagnoses(vehicleId);
+  const serviceCompliance = calculateServiceComplianceScore(vehicle);
+  const componentWear = calculateComponentWearScore(vehicle, recentDiagnoses);
+  const symptomSeverity = calculateSymptomSeverityScore(vehicleId, recentDiagnoses);
+  const vehicleAgeMileage = calculateVehicleAgeMileageScore(vehicle);
+  
+  let overallScore = Math.max(15, Math.min(100, Math.round(
+    serviceCompliance.score * COMPONENT_WEIGHTS.service_compliance +
+    componentWear.score * COMPONENT_WEIGHTS.component_wear +
+    symptomSeverity.score * COMPONENT_WEIGHTS.symptom_severity +
+    vehicleAgeMileage.score * COMPONENT_WEIGHTS.vehicle_age_mileage
+  )));
+
+  // Critical Safety Check: active high-urgency faults on critical systems
+  const safetyCriticalDiagnoses = recentDiagnoses.filter(d => 
+    (d.urgency === 'High' || d.urgency === 'Critical') &&
+    ['cooling', 'brakes', 'engine', 'steering'].includes(d.component)
+  );
+
+  let hasSafetyAlert = false;
+  let safetyAlertLevel = null;
+  let safetyWarning = null;
+
+  if (safetyCriticalDiagnoses.length > 0) {
+    hasSafetyAlert = true;
+    safetyAlertLevel = 'CRITICAL';
+    const causesList = safetyCriticalDiagnoses.map(d => `${d.cause} (${d.component.toUpperCase()})`).join(', ');
+    safetyWarning = `⚠️ CRITICAL SAFETY WARNING: Active High-Severity Fault: ${causesList}. Operating the vehicle under this condition risks catastrophic engine/mechanical failure or severe safety hazards. Immediate inspection required before further driving.`;
+    
+    // Safety cap: Vehicle CANNOT be labeled Good or Fair when an active high-urgency fault is present
+    if (overallScore >= 50) {
+      overallScore = Math.min(38, overallScore);
+    }
+  }
+  
+  let band = overallScore >= 80 ? 'Good' : overallScore >= 60 ? 'Fair' : overallScore >= 40 ? 'Poor' : 'Critical';
+  if (hasSafetyAlert && (band === 'Good' || band === 'Fair' || band === 'Poor')) {
+    band = 'Critical';
+  }
+  
+  const totalDeductionNeeded = 100 - overallScore;
+  
+  // Collect all unique issues across all categories (strictly avoiding duplicate entries)
+  const issueMap = new Map();
+  function addIssue(issue, categoryWeight) {
+    if (!issue || !issue.key) return;
+    if (issueMap.has(issue.key)) return; // Prevent double-counting the same issue
+    const weightedImpact = (issue.rawWeight || 10) * categoryWeight;
+    issueMap.set(issue.key, {
+      component: issue.component,
+      reason: issue.reason,
+      weightedImpact
+    });
+  }
+
+  // Prepend critical safety fault as dominant factor if alert active
+  if (hasSafetyAlert && safetyCriticalDiagnoses.length > 0) {
+    const primary = safetyCriticalDiagnoses[0];
+    issueMap.set('critical_safety_fault', {
+      component: primary.component,
+      reason: `CRITICAL SAFETY ALERT: Active ${primary.cause} (${primary.urgency} Urgency)`,
+      weightedImpact: 90
+    });
+  }
+  
+  for (const issue of serviceCompliance.issues) {
+    addIssue(issue, COMPONENT_WEIGHTS.service_compliance);
+  }
+  for (const issue of symptomSeverity.issues) {
+    addIssue(issue, COMPONENT_WEIGHTS.symptom_severity);
+  }
+  for (const issue of vehicleAgeMileage.issues) {
+    addIssue(issue, COMPONENT_WEIGHTS.vehicle_age_mileage);
+  }
+  
+  // If overall score dropped due to component wear without specific overdue or symptom issue:
+  const wearDrop = (100 - componentWear.score) * COMPONENT_WEIGHTS.component_wear;
+  if (wearDrop >= 3 && issueMap.size === 0) {
+    addIssue({
+      key: 'general_wear',
+      component: 'wear',
+      rawWeight: 100 - componentWear.score,
+      reason: 'Standard mechanical and operational wear'
+    }, COMPONENT_WEIGHTS.component_wear);
+  }
+  
+  let issues = Array.from(issueMap.values());
+  const allFactors = [];
+  
+  if (totalDeductionNeeded > 0 && issues.length > 0) {
+    // If there are more issues than available deduction points, keep the top impactful issues
+    if (issues.length > totalDeductionNeeded) {
+      issues.sort((a, b) => b.weightedImpact - a.weightedImpact);
+      issues = issues.slice(0, totalDeductionNeeded);
+    }
+    
+    const totalImpact = issues.reduce((sum, item) => sum + item.weightedImpact, 0);
+    
+    // Allocate deductions proportional to weightedImpact so that sum of deductions === totalDeductionNeeded
+    let allocatedSum = 0;
+    for (let i = 0; i < issues.length; i++) {
+      const item = issues[i];
+      const share = totalImpact > 0 ? (item.weightedImpact / totalImpact) : (1 / issues.length);
+      const deduction = Math.max(1, Math.round(totalDeductionNeeded * share));
+      allocatedSum += deduction;
+      allFactors.push({
+        component: item.component,
+        deduction,
+        reason: item.reason
+      });
+    }
+    
+    // Sort descending by deduction
+    allFactors.sort((a, b) => b.deduction - a.deduction);
+    
+    // Reconcile rounding diff so sum(allFactors.deduction) is EXACTLY equal to totalDeductionNeeded
+    let diff = totalDeductionNeeded - allocatedSum;
+    if (diff !== 0 && allFactors.length > 0) {
+      if (allFactors[0].deduction + diff >= 1) {
+        allFactors[0].deduction += diff;
+      } else {
+        for (let i = 0; i < allFactors.length && diff !== 0; i++) {
+          if (diff > 0) {
+            allFactors[i].deduction += 1;
+            diff -= 1;
+          } else if (diff < 0 && allFactors[i].deduction > 1) {
+            allFactors[i].deduction -= 1;
+            diff += 1;
+          }
+        }
+      }
+    }
+  } else if (totalDeductionNeeded > 0 && issues.length === 0) {
+    allFactors.push({
+      component: 'general',
+      deduction: totalDeductionNeeded,
+      reason: 'Standard lifecycle and operational wear'
+    });
+  }
+
+  // Check for components with missing service history or due soon to include in informative factors
+  const rules = getMaintenanceRules(vehicle.fuel_type);
+  const latestServices = getLatestServicesByType(vehicle.id);
+  const currentMileage = vehicle.current_mileage;
+
+  const infoFactors = [];
+  for (const rule of rules) {
+    if (rule.interval_km === 0 && rule.interval_months === 0) continue;
+    const s = latestServices[rule.component];
+    const compLabel = rule.component.replace(/_/g, ' ');
+    const capitalizedComp = compLabel.charAt(0).toUpperCase() + compLabel.slice(1);
+
+    if (!s) {
+      infoFactors.push({
+        component: rule.component,
+        deduction: 0,
+        reason: `${capitalizedComp}: Service history unavailable`
+      });
+    } else if (rule.interval_km > 0) {
+      const nextDueKm = s.mileage + rule.interval_km;
+      const kmRemaining = nextDueKm - currentMileage;
+      if (kmRemaining > 0 && kmRemaining <= 1000) {
+        infoFactors.push({
+          component: rule.component,
+          deduction: 0,
+          reason: `${capitalizedComp}: Due in ${kmRemaining.toLocaleString()} km`
+        });
+      }
+    }
+  }
+
+  const combinedFactors = [...allFactors];
+  for (const info of infoFactors) {
+    if (combinedFactors.length >= 8) break;
+    if (!combinedFactors.some(f => f.component === info.component)) {
+      combinedFactors.push(info);
+    }
+  }
+  
+  const breakdown = {
+    service_compliance: serviceCompliance.score,
+    component_wear: componentWear.score,
+    symptom_severity: symptomSeverity.score,
+    vehicle_age_mileage: vehicleAgeMileage.score,
+    components: componentWear.breakdown
+  };
+
+  const methodology = {
+    formula: "Score = (Service Compliance × 30%) + (Component Condition × 35%) + (Symptom Severity × 20%) + (Lifespan & Age/Mileage × 15%)",
+    weights: {
+      service_compliance: "30%",
+      component_wear: "35%",
+      symptom_severity: "20%",
+      vehicle_age_mileage: "15%"
+    },
+    safetyOverrideRule: "Active high-urgency faults on critical systems (cooling, brakes, engine, steering) automatically cap overall vehicle score to Critical band (<50/100) and issue prominent safety warnings to prevent driving with hazardous defects."
+  };
+
+  const usageRateData = calculateUsageRateDetailed(vehicleId);
+  
+  return {
+    score: overallScore,
+    band,
+    hasSafetyAlert,
+    safetyAlertLevel,
+    safetyWarning,
+    breakdown,
+    methodology,
+    usageRate: usageRateData,
+    factors: combinedFactors.slice(0, 10),
+    computed_at: new Date().toISOString()
+  };
+}
+
+function saveHealthScore(vehicleId, result) {
+  db.prepare('INSERT INTO health_scores (vehicle_id, score, breakdown) VALUES (?, ?, ?)')
+    .run(vehicleId, result.score, JSON.stringify(result.breakdown));
+  return result;
+}
+
+module.exports = { calculateHealthScore, saveHealthScore, calculateUsageRate, calculateUsageRateDetailed };

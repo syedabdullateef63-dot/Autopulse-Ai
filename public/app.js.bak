@@ -1,0 +1,918 @@
+// app.js — Vehicle Health & Maintenance System
+const $ = (id) => document.getElementById(id);
+let vehicles = [];
+let activeId = null;
+let editingVehicle = false;
+let editingServiceId = null;
+let healthGaugeChart = null;
+let currentTab = 'dashboard';
+
+// ---- helpers ----
+async function api(path, method = 'GET', body) {
+  const res = await fetch('/api' + path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return null;
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Something went wrong');
+  return data;
+}
+function say(text, kind = '') { $('msg').textContent = text; $('msg').className = kind; }
+const active = () => vehicles.find((v) => v.id === activeId);
+const fmt = (n) => Number(n).toLocaleString('en-IN');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---- vehicle image intelligence ----
+function isTwoWheeler(v) {
+  const brand = (v?.brand || '').toLowerCase().trim();
+  const model = (v?.model || '').toLowerCase().trim();
+  const combined = `${brand} ${model}`;
+
+  // 100% Two-wheeler brands
+  if (/hero|royal enfield|tvs|bajaj|yamaha|ktm|kawasaki|ducati|harley|triumph|ola|ather|jawa|yezdi|benelli|aprilia|vespa/.test(brand)) {
+    return true;
+  }
+
+  // Model keywords
+  return /shine|cb|cb shine|sp 125|sp125|unicorn|hornet|activa|dio|aviator|grazia|h'ness|cbr|livo|dream|cd 110|splendor|passion|glamour|xtreme|xpulse|destini|maestro|pleasure|pulsar|platina|ct 100|avenger|dominar|chetak|jupiter|apache|raider|ntorq|radeon|sport|scooty|xl 100|ronin|iqube|access|burgman|gixxer|hayabusa|v-strom|fz|r15|mt-15|aerox|ray zr|fascino|bullet|enfield|classic|hunter|meteor|himalayan|interceptor|continental|duke|rc|bike|motorcycle|scooter|moped|2 wheeler|2-wheeler|two wheeler/.test(combined);
+}
+
+function getVehicleImage(vehicle) {
+  if (vehicle?.image_url && String(vehicle.image_url).trim()) {
+    return String(vehicle.image_url).trim();
+  }
+  const brand = (vehicle?.brand || '').toLowerCase().trim();
+  const model = (vehicle?.model || '').toLowerCase().trim();
+  const fuel = (vehicle?.fuel_type || '').toLowerCase().trim();
+  const combined = `${brand} ${model}`;
+
+  // 1. Two-Wheeler Matches (Checked first so Honda/Suzuki bikes never match car photos!)
+  if (combined.includes('shine') || combined.includes('cb shine') || combined.includes('cb ') || combined.includes('unicorn') || combined.includes('sp 125') || combined.includes('sp125') || combined.includes('splendor') || combined.includes('platina') || combined.includes('passion') || combined.includes('glamour') || combined.includes('livo') || combined.includes('dream')) {
+    return 'images/vehicles/cb_shine.jpg';
+  }
+  if (combined.includes('activa') || combined.includes('dio') || combined.includes('jupiter') || combined.includes('access') || combined.includes('scooter') || combined.includes('pleasure') || combined.includes('scooty') || combined.includes('destini') || combined.includes('maestro') || combined.includes('ntorq') || combined.includes('fascino') || combined.includes('burgman') || combined.includes('ray zr') || combined.includes('vespa') || combined.includes('chetak') || combined.includes('ola') || combined.includes('ather')) {
+    return 'images/vehicles/activa.jpg';
+  }
+  if (combined.includes('bullet') || combined.includes('enfield') || combined.includes('classic') || combined.includes('hunter') || combined.includes('meteor') || combined.includes('pulsar') || combined.includes('apache') || combined.includes('himalayan') || combined.includes('interceptor') || combined.includes('fz') || combined.includes('r15') || combined.includes('duke') || combined.includes('dominar') || combined.includes('avenger') || combined.includes('ronin') || combined.includes('raider')) {
+    return 'images/vehicles/royal_enfield.jpg';
+  }
+  if (isTwoWheeler(vehicle)) {
+    return 'images/vehicles/cb_shine.jpg';
+  }
+
+  // 2. Specific Car Model Matches
+  if (combined.includes('innova') || combined.includes('hycross') || combined.includes('crysta')) {
+    return 'images/vehicles/innova_hycross.jpg';
+  }
+  if (combined.includes('creta') || combined.includes('venue') || combined.includes('alcazar')) {
+    return 'images/vehicles/creta.jpg';
+  }
+  if (combined.includes('swift') || combined.includes('baleno') || combined.includes('dzire') || combined.includes('ignis')) {
+    return 'images/vehicles/swift.jpg';
+  }
+  if (combined.includes('city') || combined.includes('civic') || combined.includes('amaze') || combined.includes('elevate') || combined.includes('verna')) {
+    return 'images/vehicles/city.jpg';
+  }
+  if (combined.includes('thar') || combined.includes('jimny') || combined.includes('wrangler') || combined.includes('rubicon')) {
+    return 'images/vehicles/thar.jpg';
+  }
+  if (fuel === 'ev' || combined.includes('electric') || combined.includes('tesla') || combined.includes('nexon ev') || combined.includes('ev6') || combined.includes('ioniq')) {
+    return 'images/vehicles/ev.jpg';
+  }
+  if (combined.includes('nexon') || combined.includes('brezza') || combined.includes('scorpio') || combined.includes('xuv') || combined.includes('fortuner') || combined.includes('safari') || combined.includes('harrier') || combined.includes('suv')) {
+    return 'images/vehicles/suv.jpg';
+  }
+  if (combined.includes('i20') || combined.includes('i10') || combined.includes('polo') || combined.includes('tiago') || combined.includes('altroz') || combined.includes('hatchback')) {
+    return 'images/vehicles/hatchback.jpg';
+  }
+  if (combined.includes('sedan') || combined.includes('slavia') || combined.includes('virtus') || combined.includes('octavia') || combined.includes('ciaz')) {
+    return 'images/vehicles/sedan.jpg';
+  }
+
+  // 3. Car Brand Defaults (Only applied if NOT a two-wheeler)
+  if (brand.includes('toyota')) return 'images/vehicles/innova_hycross.jpg';
+  if (brand.includes('hyundai')) return 'images/vehicles/creta.jpg';
+  if (brand.includes('maruti') || brand.includes('suzuki')) return 'images/vehicles/swift.jpg';
+  if (brand.includes('honda')) return 'images/vehicles/city.jpg';
+  if (brand.includes('mahindra')) return 'images/vehicles/thar.jpg';
+  if (brand.includes('tata')) return 'images/vehicles/suv.jpg';
+
+  // Generic fallback
+  return 'images/vehicles/default_car.jpg';
+}
+
+// ---- load + render ----
+async function loadVehicles(selectId) {
+  vehicles = await api('/vehicles');
+  activeId = selectId ?? (active() ? activeId : vehicles[0]?.id ?? null);
+  render();
+}
+
+function render() {
+  const sel = $('vehicleSelect');
+  sel.innerHTML = vehicles.map((v) => `<option value="${v.id}">${v.brand} ${v.model}</option>`).join('');
+  sel.value = activeId ?? '';
+  sel.hidden = vehicles.length === 0;
+
+  const headerDelBtn = $('headerDeleteVehicleBtn');
+  if (headerDelBtn) headerDelBtn.hidden = vehicles.length === 0 || !activeId;
+
+  const v = active();
+  const headerPreview = $('headerVehiclePreview');
+  if (headerPreview) {
+    if (v) {
+      headerPreview.hidden = false;
+      const avatarImg = $('headerVehicleAvatar');
+      if (avatarImg) avatarImg.src = getVehicleImage(v);
+      const nameEl = $('headerVehicleName');
+      if (nameEl) nameEl.textContent = `${v.brand} ${v.model}`;
+    } else {
+      headerPreview.hidden = true;
+    }
+  }
+
+  $('emptyState').hidden = !!v || !$('vehicleFormSection').hidden;
+  $('vehicleView').hidden = !v;
+  $('mainTabs').hidden = !v;
+
+  renderAllVehicles();
+  if (!v) return;
+
+  const vehImage = getVehicleImage(v);
+
+  // Update Selected Vehicle Hero Card (Image beside problem calculations)
+  if ($('dashVehicleImg')) {
+    $('dashVehicleImg').src = vehImage;
+    $('dashVehicleImg').alt = `${v.brand} ${v.model}`;
+  }
+  if ($('dashVehicleImgTag')) $('dashVehicleImgTag').textContent = `${v.brand} ${v.model}`;
+  if ($('dashHeroTitle')) $('dashHeroTitle').textContent = `${v.brand} ${v.model}`;
+  if ($('dashHeroSubtitle')) $('dashHeroSubtitle').textContent = `${v.year} · ${v.fuel_type.toUpperCase()} · ${fmt(v.current_mileage)} km`;
+  if ($('dashHeroCategory')) $('dashHeroCategory').textContent = isTwoWheeler(v) ? 'TWO-WHEELER PROFILE' : 'PASSENGER VEHICLE PROFILE';
+
+  // Profile Tab Hero Image
+  if ($('profileVehicleImg')) {
+    $('profileVehicleImg').src = vehImage;
+    $('profileVehicleImg').alt = `${v.brand} ${v.model}`;
+  }
+
+  // Symptoms Tab Target Banner (Vehicle Photo beside problem calculations)
+  if ($('symptomVehicleImg')) {
+    $('symptomVehicleImg').src = vehImage;
+    $('symptomVehicleImg').alt = `${v.brand} ${v.model}`;
+  }
+  if ($('symptomVehicleName')) $('symptomVehicleName').textContent = `${v.brand} ${v.model} (${v.year})`;
+  if ($('symptomVehicleMeta')) $('symptomVehicleMeta').textContent = `Calculating symptoms and problem diagnostics specifically for this ${v.year} ${v.brand} ${v.model} (${v.fuel_type.toUpperCase()} at ${fmt(v.current_mileage)} km).`;
+
+  // Profile meta details
+  $('vName').textContent = `${v.brand} ${v.model}`;
+  $('vMeta').textContent = `${v.year} · ${v.fuel_type.toUpperCase()}`;
+  $('vKm').textContent = fmt(v.current_mileage);
+  $('mileageForm').mileage.min = v.current_mileage;
+  $('mileageForm').mileage.placeholder = `New reading (> ${fmt(v.current_mileage)} km)`;
+
+  // Update clean overview tags
+  if ($('dashVehicleTag')) $('dashVehicleTag').textContent = `${v.brand} ${v.model} (${v.year})`;
+  if ($('dashOdoTag')) $('dashOdoTag').textContent = `${fmt(v.current_mileage)} km`;
+  if ($('dashFuelTag')) $('dashFuelTag').textContent = v.fuel_type.charAt(0).toUpperCase() + v.fuel_type.slice(1);
+
+  loadServices();
+  loadDashboard();
+  loadSymptomChips();
+  loadPredictions();
+  loadReminders();
+  loadReport();
+}
+
+function renderAllVehicles() {
+  const badge = $('vehicleCountBadge');
+  if (badge) badge.textContent = `${vehicles.length} ${vehicles.length === 1 ? 'VEHICLE' : 'VEHICLES'}`;
+  const list = $('allVehiclesList');
+  if (!list) return;
+  if (!vehicles.length) {
+    list.innerHTML = '<p class="muted">No uploaded vehicles found. Click "+ Add Vehicle" above to register one.</p>';
+    return;
+  }
+  list.innerHTML = vehicles.map(veh => {
+    const isActive = veh.id === activeId;
+    const vehImg = getVehicleImage(veh);
+    return `
+      <div class="vehicle-manage-card ${isActive ? 'active-vehicle' : ''}">
+        <div class="vm-entry">
+          <img src="${vehImg}" alt="${esc(veh.brand)} ${esc(veh.model)}" class="vm-thumb" onerror="this.onerror=null;this.src='images/vehicles/default_car.jpg';">
+          <div class="vm-info">
+            <div class="vm-title-row">
+              <strong class="vm-name">${esc(veh.brand)} ${esc(veh.model)}</strong>
+              ${isActive ? '<span class="status-badge status-upcoming">Active</span>' : ''}
+            </div>
+            <div class="vm-meta muted">
+              ${veh.year} · ${esc(veh.fuel_type.toUpperCase())} · ${fmt(veh.current_mileage)} km · ID #${veh.id}
+            </div>
+          </div>
+        </div>
+        <div class="vm-actions">
+          ${!isActive ? `<button type="button" class="btn-ghost btn-sm" onclick="switchToVehicle(${veh.id})">Switch To</button>` : ''}
+          <button type="button" class="btn-danger-soft btn-sm" onclick="deleteSpecificVehicle(${veh.id}, '${esc(veh.brand)} ${esc(veh.model)}')">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+            <span>Delete</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function showTab(tabName) {
+  currentTab = tabName;
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tab === tabName);
+  });
+  document.querySelectorAll('.tab-panel').forEach(panel => {
+    panel.classList.toggle('active', panel.id === `tab-${tabName}`);
+  });
+}
+
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.onclick = () => showTab(btn.dataset.tab);
+});
+
+// ---- vehicle form ----
+let imageFetchTimeout = null;
+
+function updateFormImagePreview() {
+  const f = $('vehicleForm');
+  if (!f) return;
+  const customUrl = f.image_url?.value?.trim();
+  const previewImg = $('formImagePreview');
+  const caption = $('formImageCaption');
+  if (!previewImg) return;
+
+  const brand = f.brand?.value?.trim() || '';
+  const model = f.model?.value?.trim() || '';
+  const fuel = f.fuel_type?.value || 'petrol';
+  const tempVeh = { brand, model, fuel_type: fuel };
+
+  previewImg.onerror = () => {
+    previewImg.src = isTwoWheeler(tempVeh) ? 'images/vehicles/cb_shine.jpg' : 'images/vehicles/default_car.jpg';
+    if (caption) caption.textContent = 'Preview fallback active';
+  };
+
+  if (customUrl) {
+    previewImg.src = customUrl;
+    if (caption) caption.textContent = 'Custom photo applied';
+    return;
+  }
+
+  // 1. Immediate local match for zero-lag response
+  const localFallback = getVehicleImage(tempVeh);
+  previewImg.src = localFallback;
+  if (caption) {
+    caption.textContent = (brand || model) ? 'Matching exact vehicle photo...' : 'Default preview';
+  }
+
+  // 2. Debounced query to Wikimedia / Wikipedia Automotive Engine
+  if (imageFetchTimeout) clearTimeout(imageFetchTimeout);
+  if (!brand && !model) return;
+
+  imageFetchTimeout = setTimeout(async () => {
+    if (f.image_url?.value?.trim()) return;
+    const currentBrand = f.brand?.value?.trim() || '';
+    const currentModel = f.model?.value?.trim() || '';
+    if (!currentBrand && !currentModel) return;
+
+    try {
+      const data = await api(`/vehicle-image?brand=${encodeURIComponent(currentBrand)}&model=${encodeURIComponent(currentModel)}`);
+      if (data?.url && !f.image_url?.value?.trim()) {
+        previewImg.src = data.url;
+        if (caption) {
+          caption.textContent = '✨ Exact photo matched via Wikimedia Commons';
+        }
+      } else if (caption && (currentBrand || currentModel)) {
+        caption.textContent = 'Auto-matched category profile';
+      }
+    } catch (e) {
+      if (caption && (currentBrand || currentModel)) {
+        caption.textContent = 'Auto-matched category profile';
+      }
+    }
+  }, 350);
+}
+
+function openVehicleForm(edit) {
+  editingVehicle = edit;
+  const f = $('vehicleForm'); f.reset();
+  $('vehicleFormTitle').textContent = edit ? 'Edit vehicle' : 'Add vehicle';
+  $('mileageField').hidden = false;
+  f.current_mileage.required = true;
+  if (edit) {
+    const v = active();
+    f.brand.value = v.brand;
+    f.model.value = v.model;
+    f.year.value = v.year;
+    f.fuel_type.value = v.fuel_type;
+    f.current_mileage.value = v.current_mileage;
+    if (f.image_url) f.image_url.value = v.image_url || '';
+  } else {
+    if (f.image_url) f.image_url.value = '';
+  }
+  updateFormImagePreview();
+  $('vehicleFormSection').hidden = false;
+  $('emptyState').hidden = true;
+}
+function closeVehicleForm() { $('vehicleFormSection').hidden = true; render(); }
+
+$('addVehicleBtn').onclick = () => openVehicleForm(false);
+$('editVehicleBtn').onclick = () => openVehicleForm(true);
+$('cancelVehicle').onclick = closeVehicleForm;
+$('vehicleSelect').onchange = (e) => { activeId = Number(e.target.value); say(''); render(); };
+
+// Live preview listeners for vehicle form
+const vf = $('vehicleForm');
+if (vf) {
+  ['input', 'change', 'keyup'].forEach(ev => {
+    vf.brand?.addEventListener(ev, updateFormImagePreview);
+    vf.model?.addEventListener(ev, updateFormImagePreview);
+    vf.fuel_type?.addEventListener(ev, updateFormImagePreview);
+    vf.image_url?.addEventListener(ev, updateFormImagePreview);
+  });
+}
+
+$('vehicleImageFile')?.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (re) => {
+    if (vf.image_url) vf.image_url.value = re.target.result;
+    updateFormImagePreview();
+  };
+  reader.readAsDataURL(file);
+});
+
+$('vehicleForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    brand: f.brand.value,
+    model: f.model.value,
+    year: Number(f.year.value),
+    fuel_type: f.fuel_type.value,
+    current_mileage: Number(f.current_mileage.value),
+    image_url: f.image_url ? (f.image_url.value.trim() || null) : null
+  };
+  try {
+    let saved;
+    if (editingVehicle) saved = await api(`/vehicles/${activeId}`, 'PUT', body);
+    else saved = await api('/vehicles', 'POST', body);
+    $('vehicleFormSection').hidden = true;
+    await loadVehicles(saved.id);
+    say('Vehicle saved', 'ok');
+  } catch (err) { say(err.message, 'error'); }
+};
+
+async function deleteCurrentVehicle() {
+  const v = active();
+  if (!v) return;
+  if (!confirm(`Delete vehicle "${v.brand} ${v.model}" and all its history?`)) return;
+  try {
+    await api(`/vehicles/${v.id}`, 'DELETE');
+    activeId = null;
+    await loadVehicles();
+    say(`Vehicle "${v.brand} ${v.model}" deleted.`, 'ok');
+  } catch (err) {
+    say(err.message, 'error');
+  }
+}
+
+$('deleteVehicleBtn').onclick = deleteCurrentVehicle;
+if ($('headerDeleteVehicleBtn')) {
+  $('headerDeleteVehicleBtn').onclick = deleteCurrentVehicle;
+}
+
+window.switchToVehicle = (id) => {
+  activeId = id;
+  say('');
+  render();
+};
+
+window.deleteSpecificVehicle = async (id, name) => {
+  if (!confirm(`Permanently delete "${name}" and all its recorded services, symptoms, and reminders?`)) return;
+  try {
+    await api(`/vehicles/${id}`, 'DELETE');
+    if (activeId === id) activeId = null;
+    await loadVehicles();
+    say(`Vehicle "${name}" deleted.`, 'ok');
+  } catch (err) {
+    say(err.message, 'error');
+  }
+};
+
+// ---- mileage ----
+$('mileageForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const val = Number(e.target.mileage.value);
+  const v = active();
+  if (v && val < v.current_mileage) {
+    say(`New reading (${fmt(val)} km) cannot be lower than current reading (${fmt(v.current_mileage)} km).`, 'error');
+    return;
+  }
+  if (v && val === v.current_mileage) {
+    say(`Odometer reading is already at ${fmt(val)} km.`, 'error');
+    return;
+  }
+  try {
+    await api(`/vehicles/${activeId}/mileage`, 'POST', { mileage: val });
+    e.target.reset(); await loadVehicles(activeId); say('Mileage updated!', 'ok');
+  } catch (err) { say(err.message, 'error'); }
+};
+
+// ---- services ----
+async function loadServices() {
+  const v = active();
+  const list = await api(`/vehicles/${v.id}/services`);
+  $('noServices').hidden = list.length > 0;
+  $('timeline').innerHTML = list.map((s) => `
+    <li>
+      <div><span class="t">${s.type}</span> — ${s.date}</div>
+      <div class="m">${fmt(s.mileage)} km${s.cost != null ? ` · ₹${fmt(s.cost)}` : ''}${s.notes ? ` · ${esc(s.notes)}` : ''}</div>
+      <div class="actions">
+        <button class="ghost" data-edit="${s.id}">Edit</button>
+        <button class="danger" data-del="${s.id}">Delete</button>
+      </div>
+    </li>`).join('');
+  $('timeline')._data = list;
+}
+
+$('serviceForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { type: f.type.value, date: f.date.value, mileage: Number(f.mileage.value),
+    cost: f.cost.value === '' ? null : Number(f.cost.value), notes: f.notes.value };
+  try {
+    if (editingServiceId) await api(`/vehicles/${activeId}/services/${editingServiceId}`, 'PUT', body);
+    else await api(`/vehicles/${activeId}/services`, 'POST', body);
+    say(editingServiceId ? 'Service updated' : 'Service added', 'ok');
+    editingServiceId = null; f.reset(); $('serviceSubmitBtn').textContent = 'Add service';
+    await loadServices();
+    await loadDashboard();
+    await loadPredictions();
+    await loadReminders();
+    await loadReport();
+  } catch (err) { say(err.message, 'error'); }
+};
+
+$('timeline').onclick = async (e) => {
+  const del = e.target.dataset.del, edit = e.target.dataset.edit;
+  if (del) {
+    await api(`/vehicles/${activeId}/services/${del}`, 'DELETE');
+    say('Service deleted', 'ok');
+    await loadServices();
+    await loadDashboard();
+    await loadPredictions();
+    await loadReminders();
+    await loadReport();
+  } else if (edit) {
+    const s = $('timeline')._data.find((x) => x.id == edit), f = $('serviceForm');
+    f.type.value = s.type; f.date.value = s.date; f.mileage.value = s.mileage; f.cost.value = s.cost ?? ''; f.notes.value = s.notes ?? '';
+    editingServiceId = s.id; $('serviceSubmitBtn').textContent = 'Save changes';
+    f.scrollIntoView({ behavior: 'smooth' });
+    showTab('services');
+  }
+};
+
+// ---- symptom chips ----
+const SYMPTOM_CHIPS = [
+  'unusual engine noise', 'engine knocking', 'rough idle', 'reduced power',
+  'mileage decreased', 'check engine light', 'excessive exhaust smoke',
+  'engine overheating', 'oil leak', 'brake feels weak', 'brake squealing',
+  'brake grinding', 'spongy brake pedal', 'hard to start', 'clicking when starting',
+  'battery warning light', 'gear shifting hard', 'gear slipping',
+  'steering vibration', 'car pulls to one side', 'clunking over bumps',
+  'uneven tyre wear', 'ac not cooling', 'vibration at high speed', 'burning smell',
+  'fluid leak'
+];
+
+function loadSymptomChips() {
+  const container = $('symptomChips');
+  const textarea = $('symptomForm').symptoms;
+  container.innerHTML = SYMPTOM_CHIPS.map(s => 
+    `<button type="button" class="chip" data-symptom="${esc(s)}">${esc(s)}</button>`
+  ).join('');
+  container.querySelectorAll('.chip').forEach(chip => {
+    chip.onclick = () => {
+      const existing = textarea.value;
+      const symptom = chip.dataset.symptom;
+      if (!existing.includes(symptom)) {
+        textarea.value = existing ? existing + ', ' + symptom : symptom;
+      }
+      chip.classList.toggle('selected');
+    };
+  });
+}
+
+// ---- symptoms ----
+$('symptomForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('symptomForm').symptoms.value.trim();
+  if (!text) { say('Enter symptoms first', 'error'); return; }
+  try {
+    const result = await api(`/vehicles/${activeId}/symptoms`, 'POST', { text });
+    renderSymptomResults(result);
+    $('symptomResults').hidden = false;
+    $('symptomResults').scrollIntoView({ behavior: 'smooth' });
+    await loadDashboard();
+    await loadReport();
+    await loadPredictions();
+    await loadReminders();
+    say('Symptom check completed and recorded.', 'ok');
+  } catch (err) { say(err.message, 'error'); }
+};
+
+function renderSymptomResults(result) {
+  const safetyBanner = $('safetyBanner');
+  if (result.safetyBanner) {
+    safetyBanner.textContent = result.safetyBanner;
+    safetyBanner.hidden = false;
+  } else {
+    safetyBanner.hidden = true;
+  }
+
+  const list = $('diagnosisList');
+  if (!result.analysis || result.analysis.length === 0) {
+    list.innerHTML = '<p class="muted">No matching causes found. Try describing specific vehicle symptoms.</p>';
+    return;
+  }
+  list.innerHTML = result.analysis.map(d => `
+    <div class="diagnosis-card urgency-${d.urgency.toLowerCase()}">
+      <div class="diag-header">
+        <span class="diag-cause">${esc(d.cause)}</span>
+        <span class="urgency-badge ${d.urgency.toLowerCase()}">${d.urgency}</span>
+      </div>
+      <div class="diag-meta">
+        ${d.symptom ? `<span><strong>Symptom:</strong> ${esc(d.symptom)}</span>` : ''}
+        <span><strong>Component:</strong> ${esc(d.component.replace(/_/g, ' '))}</span>
+        <span><strong>Confidence:</strong> ${d.confidence}%</span>
+        <span><strong>Est. Repair Cost:</strong> ₹${fmt(d.costMin)} – ₹${fmt(d.costMax)} (est.)</span>
+      </div>
+      ${d.action ? `<div class="diag-action"><strong>Recommended Action:</strong> ${esc(d.action)}</div>` : ''}
+      <div class="diag-explanation">${esc(d.explanation)}</div>
+    </div>
+  `).join('');
+}
+
+// ---- dashboard ----
+async function loadDashboard() {
+  try {
+    const health = await api(`/vehicles/${activeId}/health`);
+    renderHealthScore(health);
+    renderComponentBars(health.breakdown?.components || {});
+    renderUpcomingMaintenance(health);
+  } catch (e) { console.error(e); }
+}
+
+function renderHealthScore(health) {
+  const score = health.score;
+  const band = health.band;
+  $('healthScore').textContent = score;
+  $('healthBand').textContent = band;
+  $('healthBand').className = `score-band ${band.toLowerCase()}`;
+
+  // Also sync Hero showcase health indicators beside the vehicle photo
+  if ($('dashHeroScore')) $('dashHeroScore').textContent = score;
+  if ($('dashHeroBand')) {
+    $('dashHeroBand').textContent = band;
+    $('dashHeroBand').className = `hero-health-grade ${band.toLowerCase()}`;
+  }
+
+  // Gauge chart (with fallback if Chart.js fails)
+  try {
+    const ctx = $('healthGauge').getContext('2d');
+    if (healthGaugeChart) healthGaugeChart.destroy();
+    if (typeof Chart !== 'undefined') {
+      healthGaugeChart = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+          datasets: [{
+            data: [score, Math.max(0, 100 - score)],
+            backgroundColor: [getBandColor(band), 'rgba(203, 213, 225, 0.45)'],
+            borderWidth: 0,
+            borderRadius: 6
+          }]
+        },
+        options: {
+          circumference: 180,
+          rotation: -90,
+          cutout: '76%',
+          plugins: { legend: { display: false }, tooltip: { enabled: false } }
+        }
+      });
+    } else {
+      ctx.font = '48px system-ui';
+      ctx.fillStyle = getBandColor(band);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(score + '/100', 100, 100);
+    }
+  } catch (e) {
+    console.warn('Chart.js fallback:', e);
+    const ctx = $('healthGauge').getContext('2d');
+    ctx.font = '48px system-ui';
+    ctx.fillStyle = getBandColor(band);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(score + '/100', 100, 100);
+  }
+
+  // Factors
+  const factors = health.factors || [];
+  $('scoreFactors').innerHTML = factors.length ? `
+    <h4>Health Factors &amp; Insights</h4>
+    <ul>${factors.slice(0,5).map(f => `<li>${f.deduction > 0 ? `<span class="deduct-pill">−${f.deduction} pts</span>` : `<span class="status-badge status-upcoming">Notice</span>`} <span>${esc(f.reason)}</span></li>`).join('')}</ul>
+  ` : '<p class="muted">All vehicle components are currently operating in good condition.</p>';
+}
+
+function getBandColor(band) {
+  return band === 'Good' ? '#10b981' : band === 'Fair' ? '#f59e0b' : '#ef4444';
+}
+
+function renderComponentBars(components) {
+  const container = $('componentBars');
+  const entries = Object.entries(components);
+  if (!entries.length) { container.innerHTML = '<p class="muted">Analyzing components...</p>'; return; }
+  
+  container.innerHTML = entries.map(([comp, score]) => {
+    const color = getScoreColor(score);
+    const statusLabel = score >= 85 ? 'Good' : score >= 70 ? 'Fair' : score >= 50 ? 'Inspect' : 'Action Needed';
+    return `
+      <div class="comp-bar">
+        <div class="comp-meta-row">
+          <span class="comp-name">${esc(comp.replace(/_/g, ' '))}</span>
+          <span class="comp-score font-mono" style="color:${color}">${score}%</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" style="width:${score}%;background-color:${color};color:${color}"></div>
+        </div>
+        <div class="comp-status-row">
+          <span class="status-chip-label">Condition</span>
+          <span class="status-chip-val" style="color:${color}">${statusLabel}</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function getScoreColor(score) {
+  return score >= 80 ? '#10b981' : score >= 65 ? '#0284c7' : score >= 50 ? '#f59e0b' : '#ef4444';
+}
+
+async function renderUpcomingMaintenance(health) {
+  try {
+    const preds = await api(`/vehicles/${activeId}/predictions`);
+    if ($('dashUsageTag')) {
+      const usage = health.usageRate;
+      if (usage) {
+        $('dashUsageTag').textContent = `~${fmt(usage.rate)} km/mo ${usage.isEstimated ? '(est.)' : ''}`;
+        $('dashUsageTag').title = usage.explanation;
+      } else if (preds.length && preds[0].usageRate) {
+        $('dashUsageTag').textContent = `~${fmt(preds[0].usageRate)} km/mo`;
+      }
+    }
+    
+    const overdue = preds.filter(p => p.isOverdue).slice(0, 3);
+    const verifiedUpcoming = preds.filter(p => !p.isOverdue && p.status !== 'Unknown').slice(0, 4);
+    const unrecorded = preds.filter(p => p.status === 'Unknown').slice(0, 3);
+    const container = $('upcomingList');
+    container.innerHTML = `
+      ${overdue.length ? `<h4 class="overdue-title">Overdue</h4><ul>${overdue.map(p => `<li class="overdue">${esc(p.componentName)} — ${fmt(p.kmOverdue)} km overdue <span class="status-badge status-overdue">Overdue</span> <span class="urgency-${p.urgency.toLowerCase()}">${p.urgency}</span></li>`).join('')}</ul>` : ''}
+      ${verifiedUpcoming.length ? `<h4>Upcoming / Due Soon</h4><ul>${verifiedUpcoming.map(p => `<li>${esc(p.componentName)} — ${esc(p.earliestDeadline?.deadlineDisplay || p.dueDisplay)} <span class="status-badge status-${p.status.toLowerCase().replace(/\s+/g, '-')}">${esc(p.statusDisplay || p.status)}</span> <span class="urgency-${p.urgency.toLowerCase()}">${p.urgency}</span></li>`).join('')}</ul>` : ''}
+      ${unrecorded.length ? `<h4>Unverified Service History</h4><ul>${unrecorded.map(p => `<li>${esc(p.componentName)} — ${esc(p.dueDisplay)} <span class="status-badge status-unknown">Unknown</span></li>`).join('')}</ul>` : ''}
+      ${!overdue.length && !verifiedUpcoming.length && !unrecorded.length ? '<p class="muted">All caught up!</p>' : ''}
+    `;
+    
+    // Alerts
+    const alerts = $('alertsList');
+    const alertItems = [];
+    if (health.hasSafetyAlert && health.safetyWarning) {
+      alertItems.push(`<div class="alert urgency-high" style="background:rgba(239,68,68,0.2); border:1px solid #ef4444; color:#fca5a5;"><strong>CRITICAL SAFETY HAZARD:</strong> ${esc(health.safetyWarning)}</div>`);
+    }
+    const criticalAlerts = preds.filter(p => p.isOverdue || p.riskLevel === 'High');
+    for (const p of criticalAlerts) {
+      alertItems.push(`<div class="alert urgency-${p.urgency.toLowerCase()}">${esc(p.componentName)}: ${esc(p.statusDisplay || p.status)} · ${p.riskLevel} risk ${p.isOverdue ? `(${fmt(p.kmOverdue)} km overdue)` : ''}</div>`);
+    }
+    alerts.innerHTML = alertItems.length ? alertItems.join('') : '<p class="muted">No critical alerts</p>';
+  } catch (e) { console.error(e); }
+}
+
+// ---- predictions ----
+async function loadPredictions() {
+  try {
+    const preds = await api(`/vehicles/${activeId}/predictions`);
+    const container = $('predictionsList');
+    container.innerHTML = preds.map(p => `
+      <div class="prediction-card risk-${(p.riskLevel || 'unverified').toLowerCase()}">
+        <div class="pred-header">
+          <h4>${esc(p.componentName)}</h4>
+          <div>
+            <span class="status-badge status-${(p.status || 'unknown').toLowerCase().replace(/\s+/g, '-')}">${esc(p.statusDisplay || p.status)}</span>
+            <span class="risk-badge ${(p.riskLevel || 'unverified').toLowerCase()}">${esc(p.riskLevel || 'Unverified')} Risk</span>
+          </div>
+        </div>
+        <div class="pred-grid">
+          <div><strong>Last service:</strong> ${p.lastServiceDate ? `${p.lastServiceDate} (${p.lastServiceMileage != null ? fmt(p.lastServiceMileage)+' km' : 'N/A'})` : 'Service history unavailable'}</div>
+          <div><strong>Km since:</strong> ${p.kmSinceService != null ? fmt(p.kmSinceService)+' km' : 'Service history unavailable'}</div>
+          <div><strong>Scheduled due:</strong> ${esc(p.dueDisplay || 'Service history unavailable')}</div>
+          <div><strong>Earliest deadline:</strong> ${esc(p.earliestDeadline?.deadlineDisplay || 'Service history unavailable')}</div>
+          <div><strong>Overdue:</strong> ${p.isOverdue ? 'Yes ('+fmt(p.kmOverdue)+' km)' : 'No'}</div>
+          <div><strong>Est. cost:</strong> ${esc(p.costFormatted || (p.costMin != null ? `₹${fmt(p.costMin)} – ₹${fmt(p.costMax)}` : 'Estimate unavailable — obtain a quotation.'))}</div>
+        </div>
+        ${p.earliestDeadline?.explanation ? `<div class="pred-explanation muted" style="font-size:12px;margin-top:6px;">ℹ️ ${esc(p.earliestDeadline.explanation)}</div>` : ''}
+        ${p.costSource ? `<div class="pred-cost-meta muted" style="font-size:11px;margin-top:4px;">Source: ${esc(p.costSource)} · ${p.costLabourIncluded ? 'Incl. labour' : ''} · Excl. GST</div>` : ''}
+        <div class="pred-urgency">Urgency: <span class="urgency-${p.urgency.toLowerCase()}">${p.urgency}</span></div>
+      </div>
+    `).join('');
+  } catch (e) { console.error(e); }
+}
+
+// ---- reminders ----
+async function loadReminders() {
+  try {
+    const reminders = await api(`/vehicles/${activeId}/reminders`);
+    const container = $('remindersList');
+    if (!reminders.length) { container.innerHTML = '<p class="muted">No active reminders</p>'; return; }
+    container.innerHTML = reminders.map(r => `
+      <div class="reminder-card">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+            <strong>${esc(r.label || r.type.replace(/_/g, ' '))}</strong>
+            <span class="status-badge" style="${r.category === 'document' ? 'background:rgba(59,130,246,0.18);color:#60a5fa;' : ''}">
+              ${esc(r.categoryLabel || (r.category === 'document' ? 'Document Renewal' : 'Estimated Maintenance'))}
+            </span>
+          </div>
+          <div class="muted">Due: ${r.due_mileage ? fmt(r.due_mileage)+' km' : ''} ${r.due_date ? 'by '+r.due_date : ''}</div>
+          ${r.explanation ? `<div class="muted" style="font-size:12px;margin-top:2px;">${esc(r.explanation)}</div>` : ''}
+        </div>
+        <div class="reminder-actions">
+          <button class="btn-ghost" onclick="dismissReminder(${r.id})">Snooze</button>
+          <button class="btn-primary" onclick="completeReminder(${r.id})">Done</button>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) { console.error(e); }
+}
+
+window.dismissReminder = async (id) => {
+  await api(`/reminders/${id}/dismiss`, 'POST');
+  loadReminders();
+};
+
+window.completeReminder = async (id) => {
+  await api(`/reminders/${id}/complete`, 'POST');
+  loadReminders();
+};
+
+// ---- report ----
+async function loadReport() {
+  try {
+    const report = await api(`/vehicles/${activeId}/report`);
+    renderReport(report);
+  } catch (e) { console.error(e); }
+}
+
+$('refreshReport').onclick = loadReport;
+$('printReport').onclick = () => window.print();
+
+function renderReport(r) {
+  const v = r.vehicle;
+  const h = r.health;
+  const preds = r.predictions;
+  const reminds = r.reminders;
+  const services = r.recentServices;
+  const symptoms = r.recentSymptoms;
+  const usage = h.usageRate;
+
+  const docReminders = reminds.filter(rm => rm.category === 'document');
+  const maintReminders = reminds.filter(rm => rm.category !== 'document');
+
+  $('reportContent').innerHTML = `
+    <div class="report-header">
+      <h2>Vehicle Health Report</h2>
+      <p><strong>${esc(v.brand)} ${esc(v.model)}</strong> (${v.year}) · ${esc(v.fuel_type.toUpperCase())} · Current Odometer: <strong>${fmt(v.current_mileage)} km</strong></p>
+      <p class="muted">Report Generated: ${new Date(r.generatedAt).toLocaleString()} · Data Source: Live Vehicle Diagnostics & Maintenance Database</p>
+    </div>
+
+    ${h.hasSafetyAlert ? `
+      <div class="report-section safety-alert-card" style="background:rgba(239, 68, 68, 0.12); border: 2px solid #ef4444; border-radius: 12px; padding: 18px 20px; margin-bottom: 24px;">
+        <div style="display:flex; align-items:center; gap:10px; font-weight:700; font-size:16px; color:#ef4444; margin-bottom:8px;">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          <span>CRITICAL SAFETY WARNING — ACTION REQUIRED IMMEDIATELY</span>
+        </div>
+        <p style="color:#fee2e2; font-size:14px; margin:0 0 8px 0; line-height:1.5;">${esc(h.safetyWarning || 'Active high-severity fault detected.')}</p>
+        <p style="color:#fca5a5; font-size:12px; margin:0; opacity:0.9;">⚠️ Safety Override Active: Vehicle overall health score is restricted to the Critical band (${h.score}/100) due to severe risk of catastrophic breakdown or mechanical seizure. Do not operate vehicle before certified inspection.</p>
+      </div>
+    ` : ''}
+
+    <div class="report-section">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
+        <div>
+          <h3>Vehicle Health Score: <span style="color:${getScoreColor(h.score)}">${h.score}/100 (${esc(h.band)})</span></h3>
+          <p class="muted" style="margin-top:4px; font-size:13px;">Scoring Formula: Compliance (30%) + Component Wear (35%) + Symptom Severity (20%) + Age/Mileage (15%)</p>
+        </div>
+        ${usage ? `
+          <div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; padding:10px 14px; font-size:12px;">
+            <div><strong>Driving Rate:</strong> ~${fmt(usage.rate)} km/month</div>
+            <div class="muted">${esc(usage.status)}</div>
+          </div>
+        ` : ''}
+      </div>
+      
+      <div class="comp-grid" style="margin-top:16px;">
+        ${Object.entries(h.breakdown?.components || {}).map(([c,s]) => `
+          <div class="comp-item">
+            <span>${esc(c.replace(/_/g, ' '))}</span>
+            <strong style="color:${getScoreColor(s)}">${s}/100</strong>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="report-section">
+      <h3>Key Health Score Factors &amp; Diagnostic Impact</h3>
+      <ul>${(h.factors||[]).slice(0,6).map(f => `<li>${f.deduction > 0 ? `−${f.deduction} pts: ` : ''}${esc(f.reason)}</li>`).join('') || '<li>All systems operating within normal parameters.</li>'}</ul>
+    </div>
+
+    <div class="report-section">
+      <h3>Maintenance Predictions &amp; Component Lifecycles</h3>
+      <table class="report-table">
+        <thead>
+          <tr>
+            <th>Component</th>
+            <th>Last Service</th>
+            <th>Distance Since</th>
+            <th>Scheduled Due</th>
+            <th>Earliest Applicable Deadline</th>
+            <th>Status</th>
+            <th>Risk</th>
+            <th>Urgency</th>
+            <th>Est. Repair Cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${preds.map(p => `<tr class="${p.isOverdue ? 'overdue' : (p.status === 'Unknown' ? 'unknown-row' : '')}">
+            <td><strong>${esc(p.componentName)}</strong></td>
+            <td>${p.lastServiceDate ? `${p.lastServiceDate} (${p.lastServiceMileage != null ? fmt(p.lastServiceMileage)+' km' : 'N/A'})` : '<span class="muted">Service history unavailable</span>'}</td>
+            <td>${p.kmSinceService != null ? fmt(p.kmSinceService)+' km' : '<span class="muted">Service history unavailable</span>'}</td>
+            <td>${esc(p.dueDisplay || 'Service history unavailable')}</td>
+            <td><strong>${esc(p.earliestDeadline?.deadlineDisplay || 'Service history unavailable')}</strong></td>
+            <td><span class="status-badge status-${(p.status || 'unknown').toLowerCase().replace(/\s+/g, '-')}">${esc(p.statusDisplay || p.status)}</span></td>
+            <td><span class="risk-${(p.riskLevel || 'unverified').toLowerCase()}">${esc(p.riskLevel || 'Unverified')}</span></td>
+            <td><span class="urgency-${p.urgency.toLowerCase()}">${p.urgency}</span></td>
+            <td>
+              <div>${esc(p.costFormatted || (p.costMin != null ? `₹${fmt(p.costMin)}–₹${fmt(p.costMax)}` : 'Estimate unavailable — obtain a quotation.'))}</div>
+              ${p.costSource ? `<div class="muted" style="font-size:11px;">${esc(p.costCurrency || 'INR')} · ${p.costLabourIncluded ? 'Labour incl.' : ''} · Excl. GST</div>` : ''}
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="report-section">
+      <h3>Active Reminders &amp; Renewals</h3>
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:16px;">
+        <div>
+          <h4 style="font-size:14px; margin-bottom:8px; color:#93c5fd;">📄 Document Expirations (Official Records)</h4>
+          <ul>
+            ${docReminders.length ? docReminders.map(r => `<li><strong>${esc(r.label || r.type.replace(/_/g, ' '))}</strong>: Due ${r.due_date || 'Expiry not recorded'}</li>`).join('') : '<li class="muted">No document renewals recorded. Upload insurance or PUC certificates to track renewals.</li>'}
+          </ul>
+        </div>
+        <div>
+          <h4 style="font-size:14px; margin-bottom:8px; color:#fdba74;">🔧 Estimated Maintenance Reminders</h4>
+          <ul>
+            ${maintReminders.length ? maintReminders.map(r => `<li><strong>${esc(r.label || r.type.replace(/_/g, ' '))}</strong>: ${r.due_mileage ? fmt(r.due_mileage)+' km' : ''} ${r.due_date ? 'by '+r.due_date : ''}</li>`).join('') : '<li class="muted">No urgent maintenance reminders due.</li>'}
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="report-section">
+      <h3>Recent Service History</h3>
+      <ul>${services.map(s => `<li>${s.date} — <strong>${esc(s.type)}</strong> @ ${fmt(s.mileage)} km ${s.cost ? '· ₹'+fmt(s.cost) : ''} ${s.notes ? '· '+esc(s.notes) : ''}</li>`).join('') || '<li class="muted">No service records registered.</li>'}</ul>
+    </div>
+
+    <div class="report-section">
+      <h3>Recent Symptom Analysis &amp; Diagnostic Log</h3>
+      <ul>${symptoms.map(s => `<li>${new Date(s.created_at).toLocaleDateString()} — <em>"${esc(s.raw_text.slice(0,120))}"</em></li>`).join('') || '<li class="muted">No active or past symptoms reported.</li>'}</ul>
+    </div>
+
+    <p class="disclaimer">⚠️ This report provides diagnostic guidance based on logged maintenance data and reported symptoms. Diagnoses indicate probable causes and do not constitute an official workshop certification. Repair costs are estimates and exclude applicable local GST and workshop-specific surcharges. Consult an authorized mechanic for physical vehicle inspection before driving with safety-critical faults.</p>
+  `;
+}
+
+// ---- init ----
+(async () => {
+  const types = await api('/service-types');
+  $('typeSelect').innerHTML = types.map((t) => `<option>${t}</option>`).join('');
+  $('serviceForm').date.max = new Date().toISOString().slice(0, 10);
+  $('symptomForm').symptoms.maxLength = 1000;
+  await loadVehicles();
+})();

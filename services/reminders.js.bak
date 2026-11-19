@@ -1,0 +1,181 @@
+// services/reminders.js — Personalized reminders system
+const db = require('../db');
+const { predictMaintenance } = require('./predictiveMaintenance');
+const { addCalendarMonths } = require('./maintenanceUtils');
+
+const REMINDER_TYPES = [
+  { type: 'oil_change', component: 'oil_change', label: 'Oil Change' },
+  { type: 'brake_inspection', component: 'brake_inspection', label: 'Brake Inspection' },
+  { type: 'battery_check', component: 'battery_check', label: 'Battery Check' },
+  { type: 'tyre_rotation', component: 'tyre_rotation', label: 'Tyre Rotation' },
+  { type: 'filter_change', component: 'filter_change', label: 'Filter Change' },
+  { type: 'coolant_check', component: 'coolant_check', label: 'Coolant Check' },
+  { type: 'insurance', component: null, label: 'Insurance Renewal', months: 12 },
+  { type: 'puc', component: null, label: 'PUC / Emission Test', months: 6 },
+  { type: 'general_service', component: null, label: 'General Service', months: 12 }
+];
+
+function getVehicle(vehicleId) {
+  return db.prepare('SELECT * FROM vehicles WHERE id = ?').get(vehicleId);
+}
+
+function getReminders(vehicleId) {
+  return db.prepare('SELECT * FROM reminders WHERE vehicle_id = ? ORDER BY due_date ASC').all(vehicleId);
+}
+
+async function createRemindersForVehicle(vehicleId) {
+  const vehicle = getVehicle(vehicleId);
+  if (!vehicle) return;
+  
+  const predictions = await predictMaintenance(vehicleId);
+  const now = new Date();
+  
+  for (const pred of predictions) {
+    if (pred.isOverdue || pred.status === 'Due Soon' || pred.riskLevel === 'High') {
+      const dueDate = pred.nextDueDate || null;
+      const dueMileage = pred.nextDueKm || null;
+      
+      const existing = db.prepare("SELECT * FROM reminders WHERE vehicle_id = ? AND type = ? AND status = 'active'")
+        .get(vehicleId, pred.component);
+      
+      if (!existing) {
+        db.prepare("INSERT INTO reminders (vehicle_id, type, due_mileage, due_date, status) VALUES (?, ?, ?, ?, 'active')")
+          .run(vehicleId, pred.component, dueMileage, dueDate);
+      } else if (dueMileage && dueMileage !== existing.due_mileage) {
+        db.prepare('UPDATE reminders SET due_mileage = ?, due_date = ? WHERE id = ?')
+          .run(dueMileage, dueDate, existing.id);
+      }
+    }
+  }
+  
+  // Sync document renewals (insurance, PUC) ONLY from verified recorded dates
+  const services = db.prepare('SELECT type, date FROM service_records WHERE vehicle_id = ? ORDER BY date DESC').all(vehicleId);
+  for (const rt of REMINDER_TYPES.filter(r => !r.component)) {
+    const docService = services.find(s => s.type.toLowerCase().trim().replace(/[-\s]+/g, '_') === rt.type);
+    const existing = db.prepare("SELECT * FROM reminders WHERE vehicle_id = ? AND type = ? AND status = 'active'")
+      .get(vehicleId, rt.type);
+    
+    if (docService && docService.date) {
+      const calculatedExpiry = addCalendarMonths(docService.date, rt.months || 12);
+      if (!existing) {
+        db.prepare("INSERT INTO reminders (vehicle_id, type, due_date, status) VALUES (?, ?, ?, 'active')")
+          .run(vehicleId, rt.type, calculatedExpiry);
+      } else if (existing.due_date !== calculatedExpiry) {
+        db.prepare('UPDATE reminders SET due_date = ? WHERE id = ?').run(calculatedExpiry, existing.id);
+      }
+    } else if (existing && !docService) {
+      // Remove any historical unverified / guessed reminders
+      db.prepare('DELETE FROM reminders WHERE id = ?').run(existing.id);
+    }
+  }
+}
+
+async function checkAndUpdateReminders(vehicleId) {
+  const vehicle = getVehicle(vehicleId);
+  if (!vehicle) return;
+  
+  const predictions = await predictMaintenance(vehicleId);
+  
+  for (const pred of predictions) {
+    const existing = db.prepare('SELECT * FROM reminders WHERE vehicle_id = ? AND type = ?')
+      .get(vehicleId, pred.component);
+    
+    if (pred.isOverdue || pred.status === 'Due Soon' || pred.riskLevel === 'High') {
+      const dueDate = pred.nextDueDate || null;
+      const dueMileage = pred.nextDueKm || null;
+      
+      if (existing) {
+        if (existing.status === 'completed') {
+          db.prepare("UPDATE reminders SET status = 'active', due_mileage = ?, due_date = ? WHERE id = ?")
+            .run(dueMileage, dueDate, existing.id);
+        } else {
+          db.prepare('UPDATE reminders SET due_mileage = ?, due_date = ? WHERE id = ?')
+            .run(dueMileage, dueDate, existing.id);
+        }
+      } else {
+        db.prepare("INSERT INTO reminders (vehicle_id, type, due_mileage, due_date, status) VALUES (?, ?, ?, ?, 'active')")
+          .run(vehicleId, pred.component, dueMileage, dueDate);
+      }
+    } else if (existing && existing.status === 'active') {
+      // If maintenance is far upcoming and no longer due or high risk, mark completed
+      db.prepare("UPDATE reminders SET status = 'completed' WHERE id = ?").run(existing.id);
+    }
+  }
+}
+
+function enrichReminder(r) {
+  const isDoc = (r.type === 'insurance' || r.type === 'puc' || r.type === 'registration');
+  const typeLabels = {
+    'oil_change': 'Engine Oil & Filter',
+    'brake_inspection': 'Brake System Inspection',
+    'battery_check': 'Battery Health Check',
+    'tyre_rotation': 'Tyre Rotation & Alignment',
+    'filter_change': 'Cabin & Engine Air Filters',
+    'coolant_check': 'Cooling System & Antifreeze',
+    'insurance': 'Motor Insurance Renewal',
+    'puc': 'PUC / Emission Certificate',
+    'general_service': 'Periodic General Service'
+  };
+  return {
+    ...r,
+    label: typeLabels[r.type] || r.type.replace(/_/g, ' '),
+    category: isDoc ? 'document' : 'maintenance',
+    categoryLabel: isDoc ? 'Document Renewal' : 'Estimated Maintenance',
+    isDocument: isDoc,
+    isEstimated: !isDoc,
+    explanation: isDoc
+      ? 'Official document expiry calculated from recorded certificate/policy date.'
+      : 'Estimated service deadline based on vehicle mileage and driving pattern.'
+  };
+}
+
+function dismissReminder(reminderId) {
+  db.prepare("UPDATE reminders SET status = 'snoozed' WHERE id = ?").run(reminderId);
+}
+
+function completeReminder(reminderId) {
+  const rem = db.prepare('SELECT * FROM reminders WHERE id = ?').get(reminderId);
+  db.prepare("UPDATE reminders SET status = 'completed' WHERE id = ?").run(reminderId);
+  
+  // If completing a recurring renewal (e.g. insurance, PUC), schedule the next cycle
+  if (rem) {
+    const renewalDef = REMINDER_TYPES.find(r => r.type === rem.type && !r.component);
+    if (renewalDef) {
+      const nextDue = addCalendarMonths(new Date().toISOString().slice(0, 10), renewalDef.months || 12);
+      db.prepare("INSERT INTO reminders (vehicle_id, type, due_date, status) VALUES (?, ?, ?, 'active')")
+        .run(rem.vehicle_id, rem.type, nextDue);
+    }
+  }
+}
+
+function getActiveReminders(vehicleId) {
+  return db.prepare("SELECT * FROM reminders WHERE vehicle_id = ? AND status = 'active' ORDER BY due_date ASC")
+    .all(vehicleId)
+    .map(enrichReminder);
+}
+
+function getReminders(vehicleId) {
+  return db.prepare("SELECT * FROM reminders WHERE vehicle_id = ? ORDER BY due_date ASC")
+    .all(vehicleId)
+    .map(enrichReminder);
+}
+
+function getUpcomingReminders(vehicleId, days = 30) {
+  const futureDate = new Date();
+  futureDate.setDate(futureDate.getDate() + days);
+  const futureDateStr = futureDate.toISOString().slice(0, 10);
+  
+  return db.prepare("SELECT * FROM reminders WHERE vehicle_id = ? AND status = 'active' AND due_date <= ? ORDER BY due_date ASC")
+    .all(vehicleId, futureDateStr)
+    .map(enrichReminder);
+}
+
+module.exports = {
+  createRemindersForVehicle,
+  checkAndUpdateReminders,
+  getReminders,
+  getActiveReminders,
+  getUpcomingReminders,
+  dismissReminder,
+  completeReminder
+};
