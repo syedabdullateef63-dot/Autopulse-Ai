@@ -3,21 +3,6 @@
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
   const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
 
-  // scroll progress + cursor lamp
-  const bar=document.body.appendChild(Object.assign(document.createElement('div'),{id:'apProgress'}));
-  addEventListener('scroll',()=>{const h=document.documentElement;bar.style.transform=`scaleX(${h.scrollTop/(h.scrollHeight-h.clientHeight||1)})`},{passive:true});
-  addEventListener('pointermove',e=>{const s=document.documentElement.style;s.setProperty('--mx',e.clientX+'px');s.setProperty('--my',e.clientY+'px')},{passive:true});
-
-  // per-card spotlight + 3D tilt on feature cards
-  document.addEventListener('pointermove',e=>{
-    const c=e.target.closest?.('.glass-card,.landing-feature-card,.landing-stat-card'); if(!c) return;
-    const r=c.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-    c.style.setProperty('--cx',x+'px');c.style.setProperty('--cy',y+'px');
-    if(!reduce&&c.classList.contains('landing-feature-card'))
-      c.style.transform=`perspective(700px) rotateX(${(.5-y/r.height)*6}deg) rotateY(${(x/r.width-.5)*6}deg)`;
-  });
-  document.addEventListener('pointerout',e=>{const c=e.target.closest?.('.landing-feature-card');if(c&&!c.contains(e.relatedTarget))c.style.transform=''});
-
   // active nav link on scroll
   const links=$$('.header-nav-link'),secs=links.map(l=>$(l.getAttribute('href'))).filter(Boolean);
   const io=new IntersectionObserver(es=>es.forEach(en=>{if(en.isIntersecting)links.forEach(l=>l.classList.toggle('is-current',l.getAttribute('href')==='#'+en.target.id))}),{rootMargin:'-40% 0px -55% 0px'});
@@ -81,7 +66,6 @@
   const hint=document.body.appendChild(Object.assign(document.createElement('div'),{id:'apKeys',textContent:'Keys 1–7 switch tabs'}));
   addEventListener('keydown',e=>{
     if(e.metaKey||e.ctrlKey||e.altKey||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
-    if(($('#authOverlay')&&!$('#authOverlay').hidden)||($('#profileModal')&&!$('#profileModal').hidden))return;
     const tabs=$$('#mainTabs .tab-btn'),n=+e.key;
     if(n>=1&&n<=tabs.length&&!$('#mainTabs').hidden){tabs[n-1].click();hint.classList.add('show');clearTimeout(hint._t);hint._t=setTimeout(()=>hint.classList.remove('show'),1200)}
   });

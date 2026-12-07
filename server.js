@@ -213,7 +213,7 @@ app.post('/api/vehicles', async (req, res) => {
   let imageUrl = (typeof b.image_url === 'string' && b.image_url.trim()) ? b.image_url.trim() : null;
   if (!imageUrl) {
     try {
-      imageUrl = await fetchWikiImage(b.brand, b.model);
+      imageUrl = null; // built-in vector illustrations are used instead of web photos
     } catch (e) {}
   }
 
@@ -241,7 +241,7 @@ app.put('/api/vehicles/:id', async (req, res) => {
   let imageUrl = (typeof b.image_url === 'string') ? (b.image_url.trim() || null) : (b.image_url === null ? null : v.image_url);
   if (!imageUrl && (b.brand !== v.brand || b.model !== v.model || !v.image_url)) {
     try {
-      imageUrl = await fetchWikiImage(b.brand, b.model);
+      imageUrl = null; // built-in vector illustrations are used instead of web photos
     } catch (e) {}
   }
 
@@ -438,7 +438,7 @@ app.get('/api/vehicles/:id/predictions', async (req, res) => {
 });
 
 // ---------- Full Report ----------
-app.get('/api/vehicles/:id/report', async (req, res) => {
+const reportHandler = async (req, res) => {
   const v = getVehicle(req, res); if (!v) return;
   try {
     const completeness = getDataCompleteness(v.id);
@@ -515,6 +515,20 @@ app.get('/api/vehicles/:id/report', async (req, res) => {
     console.error(e);
     res.status(500).json({ error: 'Report generation failed' });
   }
+};
+app.get('/api/vehicles/:id/report', reportHandler);
+
+// Downloadable PDF built from the same data as the on-screen report
+app.get('/api/vehicles/:id/report.pdf', async (req, res) => {
+  let payload = null, failure = null;
+  const capture = { status(c) { failure = c; return capture; }, json(d) { payload = d; return capture; } };
+  await reportHandler(req, capture);
+  if (!payload || failure) return res.status(failure || 500).json(payload || { error: 'Report generation failed' });
+  const v = payload.vehicle || {};
+  const name = `AutoPulse-${String(v.brand || 'vehicle')}-${String(v.model || '')}`.replace(/[^\w]+/g, '-').replace(/-+$/, '');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}-report.pdf"`);
+  require('./services/reportPdf').buildReportPdf(payload, res);
 });
 
 // ---------- Reminders ----------
