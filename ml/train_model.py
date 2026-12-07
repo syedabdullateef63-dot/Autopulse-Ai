@@ -1,171 +1,92 @@
-# ml/train_model.py — Train failure risk prediction model
-import json
-import sqlite3
+# ml/train_model.py - Failure-risk model trained on SIMULATED failure events.
+# Failures are sampled stochastically (Bernoulli over a hazard curve), so labels
+# are noisy outcomes, not a deterministic formula. Model learns P(failure).
+import os
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import classification_report, confusion_matrix
 import joblib
-import os
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import roc_auc_score, brier_score_loss, accuracy_score
 
-DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'vehicle-health.db')
 MODEL_PATH = os.path.join(os.path.dirname(__file__), 'failure_risk_model.pkl')
+FUELS = ['petrol', 'diesel', 'cng', 'ev']
+COMPONENTS = ['oil_change', 'brake_inspection', 'battery_check',
+              'tyre_rotation', 'filter_change', 'coolant_check']
+INTERVALS = {
+    'oil_change': {'petrol': 10000, 'diesel': 10000, 'cng': 8000, 'ev': 0},
+    'brake_inspection': {'petrol': 30000, 'diesel': 30000, 'cng': 30000, 'ev': 40000},
+    'battery_check': {'petrol': 40000, 'diesel': 40000, 'cng': 40000, 'ev': 80000},
+    'tyre_rotation': {'petrol': 10000, 'diesel': 10000, 'cng': 10000, 'ev': 10000},
+    'filter_change': {'petrol': 20000, 'diesel': 20000, 'cng': 15000, 'ev': 30000},
+    'coolant_check': {'petrol': 40000, 'diesel': 40000, 'cng': 40000, 'ev': 80000},
+}
+COMP_SENSITIVITY = {'oil_change': 1.0, 'brake_inspection': 1.2, 'battery_check': 0.9,
+                    'tyre_rotation': 0.8, 'filter_change': 0.7, 'coolant_check': 1.0}
 
-def load_data():
-    conn = sqlite3.connect(DB_PATH)
-    
-    # Get vehicles with service history and mileage
-    query = """
-    SELECT 
-        v.id as vehicle_id,
-        v.year,
-        v.fuel_type,
-        v.current_mileage,
-        (strftime('%Y', 'now') - v.year) as vehicle_age,
-        sr.type as service_type,
-        sr.mileage as service_mileage,
-        sr.date as service_date,
-        ml.mileage as log_mileage,
-        ml.logged_at as log_date
-    FROM vehicles v
-    LEFT JOIN service_records sr ON v.id = sr.vehicle_id
-    LEFT JOIN mileage_logs ml ON v.id = ml.vehicle_id
-    """
-    df = pd.read_sql_query(query, conn)
-    conn.close()
-    return df
 
-def generate_synthetic_data(n_samples=5000):
-    """Generate synthetic training data for failure risk prediction"""
-    np.random.seed(42)
-    
-    data = []
-    components = ['oil_change', 'brake_inspection', 'battery_check', 'tyre_rotation', 'filter_change', 'coolant_check']
-    fuel_types = ['petrol', 'diesel', 'cng', 'ev']
-    
-    for _ in range(n_samples):
-        vehicle_age = np.random.randint(0, 20)
-        current_mileage = np.random.randint(0, 200000)
-        fuel_type = np.random.choice(fuel_types)
-        usage_rate = np.random.normal(1000, 500)
-        usage_rate = max(100, usage_rate)
-        
-        component = np.random.choice(components)
-        
-        # Base intervals
-        intervals = {
-            'oil_change': {'petrol': 10000, 'diesel': 10000, 'cng': 8000, 'ev': 0},
-            'brake_inspection': {'petrol': 30000, 'diesel': 30000, 'cng': 30000, 'ev': 40000},
-            'battery_check': {'petrol': 40000, 'diesel': 40000, 'cng': 40000, 'ev': 80000},
-            'tyre_rotation': {'petrol': 10000, 'diesel': 10000, 'cng': 10000, 'ev': 10000},
-            'filter_change': {'petrol': 20000, 'diesel': 20000, 'cng': 15000, 'ev': 30000},
-            'coolant_check': {'petrol': 40000, 'diesel': 40000, 'cng': 40000, 'ev': 80000}
-        }
-        
-        interval_km = intervals[component][fuel_type]
-        if interval_km == 0:
+def simulate(n=20000, seed=7):
+    rng = np.random.default_rng(seed)
+    rows = []
+    while len(rows) < n:
+        fuel = rng.choice(FUELS)
+        comp = rng.choice(COMPONENTS)
+        interval = INTERVALS[comp][fuel]
+        if interval == 0:
             continue
-            
-        # Simulate last service
-        km_since_service = np.random.randint(0, interval_km * 2)
-        months_since_service = km_since_service / max(usage_rate, 1)
-        
-        # Risk factors
-        km_overdue = max(0, km_since_service - interval_km)
-        months_overdue = max(0, months_since_service - (interval_km / max(usage_rate, 1) * 1.2))
-        
-        # Calculate risk score
-        risk_score = 0
-        risk_score += (km_overdue / interval_km) * 40
-        risk_score += (months_overdue / (interval_km / max(usage_rate, 1))) * 30
-        risk_score += vehicle_age * 2
-        risk_score += (current_mileage / 50000) * 10
-        
-        if usage_rate > 2000:
-            risk_score += 15
-        elif usage_rate > 1000:
-            risk_score += 5
-        
-        component_multipliers = {
-            'oil_change': 1.0, 'brake_inspection': 1.3, 'battery_check': 1.1,
-            'tyre_rotation': 1.2, 'filter_change': 1.0, 'coolant_check': 1.2
-        }
-        risk_score *= component_multipliers[component]
-        risk_score = min(100, max(0, risk_score))
-        
-        # Labels
-        if risk_score >= 70:
-            risk_level = 'High'
-        elif risk_score >= 40:
-            risk_level = 'Medium'
-        else:
-            risk_level = 'Low'
-        
-        data.append({
-            'vehicle_age': vehicle_age,
-            'current_mileage': current_mileage,
-            'fuel_type': fuel_type,
-            'component': component,
-            'usage_rate': usage_rate,
-            'km_since_service': km_since_service,
-            'months_since_service': months_since_service,
-            'interval_km': interval_km,
-            'km_overdue': km_overdue,
-            'months_overdue': months_overdue,
-            'risk_score': risk_score,
-            'risk_level': risk_level
-        })
-    
-    return pd.DataFrame(data)
+        age = int(rng.integers(0, 16))
+        usage = float(np.clip(rng.lognormal(np.log(1000), 0.5), 200, 3500))  # km/month
+        # mileage consistent with age and usage (+ noise)
+        mileage = int(max(500, age * 12 * usage * rng.uniform(0.6, 1.3) + rng.integers(0, 3000)))
+        km_since = int(min(mileage, rng.uniform(0, interval * 2.2)))
+        months_since = min(km_since / usage, 60.0)
+        km_over = max(0, km_since - interval)
+        months_over = max(0.0, months_since - interval / usage * 1.2)
 
-def prepare_features(df):
-    # One-hot encode categorical
+        # Hidden hazard (real-world-like): overdue ratio dominates, age/usage secondary
+        ratio = km_since / interval
+        z = (-3.2 + 2.2 * ratio * COMP_SENSITIVITY[comp]
+             + 0.08 * age + 0.6 * (usage / 1000)
+             + 0.5 * (mileage / 100000) + rng.normal(0, 0.8))  # irreducible noise
+        p_fail = 1 / (1 + np.exp(-z))
+        failed = int(rng.random() < p_fail)  # stochastic outcome
+
+        rows.append(dict(vehicle_age=age, current_mileage=mileage, fuel_type=fuel,
+                         component=comp, usage_rate=usage, km_since_service=km_since,
+                         months_since_service=months_since, interval_km=interval,
+                         km_overdue=km_over, months_overdue=months_over, failed=failed))
+    return pd.DataFrame(rows)
+
+
+def prepare(df):
     df = pd.get_dummies(df, columns=['fuel_type', 'component'], prefix=['fuel', 'comp'])
-    
-    feature_cols = [c for c in df.columns if c not in ['risk_score', 'risk_level']]
-    X = df[feature_cols]
-    y = df['risk_level']
-    
-    return X, y, feature_cols
+    cols = [c for c in df.columns if c != 'failed']
+    return df[cols].astype(float), df['failed'], cols
 
-def train_model():
-    print("Generating synthetic training data...")
-    df = generate_synthetic_data(10000)
-    
-    print("Preparing features...")
-    X, y, feature_cols = prepare_features(df)
-    
-    print("Splitting data...")
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
-    
-    print("Training Random Forest...")
-    model = RandomForestClassifier(n_estimators=100, max_depth=10, random_state=42, class_weight='balanced')
-    model.fit(X_train, y_train)
-    
-    print("Evaluating...")
-    y_pred = model.predict(X_test)
-    print(classification_report(y_test, y_pred))
-    print("Confusion Matrix:")
-    print(confusion_matrix(y_test, y_pred))
-    
-    # Feature importance
-    importance = pd.DataFrame({
-        'feature': feature_cols,
-        'importance': model.feature_importances_
-    }).sort_values('importance', ascending=False)
-    print("\nTop 10 Features:")
-    print(importance.head(10))
-    
-    # Save model and feature columns
-    model_data = {
-        'model': model,
-        'feature_columns': feature_cols
-    }
-    joblib.dump(model_data, MODEL_PATH)
-    print(f"\nModel saved to {MODEL_PATH}")
-    
-    return model, feature_cols
+
+def train():
+    df = simulate()
+    print(f"Samples: {len(df)}  failure rate: {df.failed.mean():.2%}")
+    X, y, cols = prepare(df)
+    Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+
+    base = LogisticRegression(max_iter=2000).fit((Xtr - Xtr.mean()) / Xtr.std(), ytr)
+    pb = base.predict_proba((Xte - Xtr.mean()) / Xtr.std())[:, 1]
+
+    model = RandomForestClassifier(n_estimators=200, max_depth=8, min_samples_leaf=25,
+                                   random_state=42, n_jobs=-1).fit(Xtr, ytr)
+    p = model.predict_proba(Xte)[:, 1]
+    print(f"Logistic baseline  AUC {roc_auc_score(yte, pb):.3f}  Brier {brier_score_loss(yte, pb):.3f}")
+    print(f"Random Forest      AUC {roc_auc_score(yte, p):.3f}  Brier {brier_score_loss(yte, p):.3f}  "
+          f"Acc {accuracy_score(yte, p > 0.5):.3f}")
+    imp = pd.Series(model.feature_importances_, index=cols).sort_values(ascending=False)
+    print("Top features:\n", imp.head(6).round(3).to_string())
+
+    joblib.dump({'model': model, 'feature_columns': cols,
+                 'thresholds': {'medium': 0.35, 'high': 0.60}}, MODEL_PATH)
+    print("Saved", MODEL_PATH)
+
 
 if __name__ == '__main__':
-    train_model()
+    train()

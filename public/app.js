@@ -15,6 +15,7 @@ async function api(path, method = 'GET', body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   if (res.status === 204) return null;
+  if (res.status === 401 && window.Auth) { window.Auth.sessionExpired(); throw new Error('Please log in to continue'); }
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Something went wrong');
   return data;
@@ -1594,10 +1595,15 @@ function renderReport(r) {
 
 
 // ---- init ----
-(async () => {
+async function bootApp() {
   const types = await api('/service-types');
   $('typeSelect').innerHTML = types.map((t) => `<option>${t}</option>`).join('');
   $('serviceForm').date.max = new Date().toISOString().slice(0, 10);
   $('symptomForm').symptoms.maxLength = 1000;
   await loadVehicles();
+}
+(async () => {
+  const user = await Auth.check();          // logged in? (cookie session)
+  if (user) await bootApp();
+  else Auth.showLogin(bootApp);             // show login/register, then start the app
 })();

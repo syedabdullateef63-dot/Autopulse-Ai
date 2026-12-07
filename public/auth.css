@@ -1,0 +1,53 @@
+/* auth.css — login / register screen, profile page and user menu (uses the app's theme variables) */
+.auth-overlay{position:fixed;inset:0;z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:20px;
+  background:hsl(var(--background));overflow-y:auto}
+.auth-overlay[hidden]{display:none}
+.auth-card{margin:auto;width:100%;max-width:420px;background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:18px;
+  padding:28px 26px;color:hsl(var(--foreground));box-shadow:0 20px 60px -20px rgba(0,0,0,.6)}
+.auth-brand{font:800 22px/1.2 'Plus Jakarta Sans',Inter,sans-serif;letter-spacing:-.02em}
+.auth-sub{margin:4px 0 18px;color:hsl(var(--muted-foreground));font-size:13.5px}
+.auth-tabs{display:flex;gap:6px;background:hsl(var(--background));border:1px solid hsl(var(--border));border-radius:12px;padding:4px;margin-bottom:16px}
+.auth-tabs button{flex:1;border:0;border-radius:9px;padding:9px 10px;background:transparent;color:hsl(var(--muted-foreground));
+  font:600 13.5px Inter,sans-serif;cursor:pointer}
+.auth-tabs button.active{background:var(--primary);color:hsl(var(--primary-fg-hsl))}
+.auth-form{display:flex;flex-direction:column;gap:12px}
+.auth-form label{display:flex;flex-direction:column;gap:5px;font:600 12.5px Inter,sans-serif;color:hsl(var(--muted-foreground))}
+.auth-form input{padding:11px 12px;border-radius:10px;border:1px solid hsl(var(--border));background:hsl(var(--background));
+  color:hsl(var(--foreground));font:400 14.5px Inter,sans-serif;outline:none}
+.auth-form input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft)}
+.auth-form input:disabled{opacity:.6;cursor:not-allowed}
+.auth-btn{margin-top:4px;padding:12px 14px;border-radius:11px;border:0;background:var(--primary);color:hsl(var(--primary-fg-hsl));
+  font:700 14.5px Inter,sans-serif;cursor:pointer}
+.auth-btn:hover{background:var(--primary-hover)}
+.auth-btn:disabled{opacity:.6;cursor:wait}
+.auth-btn.ghost{background:transparent;color:hsl(var(--foreground));border:1px solid hsl(var(--border))}
+.auth-btn.danger{background:transparent;color:var(--danger);border:1px solid var(--danger)}
+.auth-msg{min-height:20px;margin:12px 0 0;font-size:13px;color:var(--danger)}
+.auth-msg.ok{color:#22c55e}
+.auth-hint{font-size:12px;color:hsl(var(--muted-foreground));margin:-4px 0 0}
+.profile-card{max-width:480px}
+.profile-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.profile-head h2{margin:0;font:800 20px 'Plus Jakarta Sans',Inter,sans-serif}
+.profile-x{border:0;background:transparent;color:hsl(var(--muted-foreground));font-size:22px;cursor:pointer;line-height:1}
+.profile-stats{display:flex;gap:10px;margin:10px 0 16px}
+.profile-stats div{flex:1;background:hsl(var(--background));border:1px solid hsl(var(--border));border-radius:12px;padding:10px 12px}
+.profile-stats b{display:block;font:700 15px Inter,sans-serif}
+.profile-stats span{font-size:11.5px;color:hsl(var(--muted-foreground))}
+.profile-card h3{margin:20px 0 10px;font:700 14px Inter,sans-serif;border-top:1px solid hsl(var(--border));padding-top:16px}
+.profile-actions{display:flex;gap:10px;margin-top:16px}
+.profile-actions .auth-btn{flex:1;margin-top:0}
+/* user menu in the header */
+.user-menu{position:relative;display:inline-block}
+.user-menu-btn{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border-radius:999px;cursor:pointer;
+  border:1px solid hsl(var(--border));background:hsl(var(--card)/.7);color:hsl(var(--foreground));font:600 13px Inter,sans-serif}
+.user-avatar{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--primary);
+  color:hsl(var(--primary-fg-hsl));font:700 12px Inter,sans-serif}
+.user-menu-panel{position:absolute;right:0;top:calc(100% + 8px);min-width:190px;z-index:200;background:hsl(var(--card));
+  border:1px solid hsl(var(--border));border-radius:12px;padding:6px;box-shadow:0 14px 40px -10px rgba(0,0,0,.6)}
+.user-menu-panel[hidden]{display:none}
+.user-menu-panel .who{padding:8px 10px;font-size:12px;color:hsl(var(--muted-foreground));border-bottom:1px solid hsl(var(--border));margin-bottom:4px;word-break:break-all}
+.user-menu-panel button{display:block;width:100%;text-align:left;padding:9px 10px;border:0;border-radius:8px;background:transparent;
+  color:hsl(var(--foreground));font:500 13.5px Inter,sans-serif;cursor:pointer}
+.user-menu-panel button:hover{background:hsl(var(--muted)/.6)}
+@media (max-width:640px){.user-menu-btn span.nm{display:none}.user-menu-btn{padding:6px}}
+@media print{.auth-overlay,.user-menu{display:none!important}}

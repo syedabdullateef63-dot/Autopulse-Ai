@@ -97,12 +97,19 @@ async function calculateFailureRisk(vehicle, component, kmSinceService, monthsSi
     usage_rate: usageRate || 1000,
     km_since_service: kmSinceService,
     months_since_service: monthsSinceService || 0,
-    interval_km: intervalKm
+    interval_km: intervalKm,
+    km_overdue: kmOverdue != null ? kmOverdue : undefined,
+    months_overdue: (rule && rule.interval_months > 0 && monthsOverdue != null) ? monthsOverdue : undefined
   };
   
   const mlResult = await predictFailureRiskML(mlFeatures);
   if (mlResult) {
-    return { riskScore: mlResult.risk_score, riskLevel: mlResult.risk_level };
+    return {
+      riskScore: mlResult.risk_score,
+      riskLevel: mlResult.risk_level,
+      failureProbability: mlResult.failure_probability ?? null,
+      riskSource: mlResult.source || 'ml'
+    };
   }
   
   // Rule-based risk calculation
@@ -142,7 +149,7 @@ async function calculateFailureRisk(vehicle, component, kmSinceService, monthsSi
   if (riskScore >= 70) riskLevel = 'High';
   else if (riskScore >= 40) riskLevel = 'Medium';
   
-  return { riskScore, riskLevel };
+  return { riskScore, riskLevel, failureProbability: null, riskSource: 'rule' };
 }
 
 async function predictMaintenance(vehicleId) {
@@ -230,6 +237,8 @@ async function predictMaintenance(vehicleId) {
           },
           riskScore: 85,
           riskLevel: 'High',
+          failureProbability: null,
+          riskSource: 'symptom',
           urgency: 'Immediate',
           usageRate: usageRate,
           costMin: totalCostMin,
@@ -274,6 +283,8 @@ async function predictMaintenance(vehicleId) {
           },
           riskScore: null,
           riskLevel: 'Unverified',
+          failureProbability: null,
+          riskSource: 'unverified',
           urgency: 'Unknown', // NOT "Medium"
           usageRate: usageRate,
           costMin: costRange.cost_min,
@@ -404,7 +415,7 @@ async function predictMaintenance(vehicleId) {
       }
     }
 
-    const { riskScore, riskLevel } = await calculateFailureRisk(
+    const { riskScore, riskLevel, failureProbability, riskSource } = await calculateFailureRisk(
       vehicle,
       rule.component,
       kmSinceService,
@@ -485,6 +496,8 @@ async function predictMaintenance(vehicleId) {
       earliestDeadline,
       riskScore,
       riskLevel,
+      failureProbability: failureProbability ?? null,
+      riskSource: riskSource || 'rule',
       urgency,
       usageRate: usageRate ? Math.round(usageRate) : null,
       costMin,

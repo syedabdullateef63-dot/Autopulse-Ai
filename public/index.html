@@ -8,6 +8,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css?v=autopulse_print_v4">
+<link rel="stylesheet" href="redesign.css">
+<link rel="stylesheet" href="auth.css">
 </head>
 <body>
 <div class="glass-bg">
@@ -43,12 +45,11 @@
   </div>
 
   <nav class="header-nav-links" aria-label="Page navigation">
-    <a href="#hero" class="header-nav-link">Overview</a>
-    <a href="#problem" class="header-nav-link">Problem</a>
+    <a href="#hero" class="header-nav-link">Home</a>
     <a href="#features" class="header-nav-link">Features</a>
-    <a href="#how" class="header-nav-link">How it Works</a>
-    <a href="#score" class="header-nav-link">Score</a>
-    <a href="#liveDashboard" class="header-nav-link" style="color:var(--primary);">Dashboard ↓</a>
+    <a href="#how" class="header-nav-link">How it works</a>
+    <a href="#score" class="header-nav-link">Health score</a>
+    <a href="#liveDashboard" class="header-nav-link header-cta">Open dashboard</a>
   </nav>
 
   <div class="header-controls">
@@ -238,40 +239,46 @@
   <div id="liveDashboard" class="live-dashboard-anchor">
     <div class="dashboard-section-header">
       <div>
-        <h2>Live Health &amp; Maintenance Suite</h2>
-        <p class="card-desc">Interactive diagnostic monitor, mileage tracking, services, predictions &amp; AI vision scanner</p>
+        <h2>Your vehicle dashboard</h2>
+        <p class="card-desc">Track health, log services, check symptoms and see what needs attention next.</p>
       </div>
-      <span class="dashboard-section-badge"><span class="pulse-indicator"></span> Real-Time Telemetry</span>
+      <span class="dashboard-section-badge"><span class="pulse-indicator"></span> Live data</span>
     </div>
+
+    <ol class="ap-steps">
+      <li><div><strong>Add your vehicle</strong><span>Type the details or upload a photo and let AI fill them in.</span></div></li>
+      <li><div><strong>Log services and symptoms</strong><span>Record past maintenance and anything that feels wrong.</span></div></li>
+      <li><div><strong>Read your report</strong><span>Get a health score, likely causes and cost estimates in ₹.</span></div></li>
+    </ol>
 
     <p id="msg" role="status" aria-live="polite"></p>
 
   <nav class="glass-tabs" id="mainTabs" hidden>
-    <button class="tab-btn active" data-tab="dashboard">
+    <button class="tab-btn active" data-tab="dashboard" title="Overview and health score">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
       <span>Dashboard</span>
     </button>
-    <button class="tab-btn" data-tab="profile">
+    <button class="tab-btn" data-tab="profile" title="Vehicle details and mileage">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>
       <span>Vehicle</span>
     </button>
-    <button class="tab-btn" data-tab="services">
+    <button class="tab-btn" data-tab="services" title="Maintenance history">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>
       <span>Services</span>
     </button>
-    <button class="tab-btn" data-tab="symptoms">
+    <button class="tab-btn" data-tab="symptoms" title="Describe a problem">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
       <span>Symptoms</span>
     </button>
-    <button class="tab-btn" data-tab="predictions">
+    <button class="tab-btn" data-tab="predictions" title="What may need attention">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2"></circle><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"></path></svg>
       <span>Predictions</span>
     </button>
-    <button class="tab-btn" data-tab="reminders">
+    <button class="tab-btn" data-tab="reminders" title="Upcoming service reminders">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
       <span>Reminders</span>
     </button>
-    <button class="tab-btn" data-tab="report">
+    <button class="tab-btn" data-tab="report" title="Printable summary">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
       <span>Report</span>
     </button>
@@ -422,6 +429,7 @@
     </div>
     <h2>No vehicles added yet</h2>
     <p class="muted">Add your first vehicle to calculate health scores and log maintenance.</p>
+    <button type="button" class="btn-primary" onclick="document.getElementById('addVehicleBtn').click()">Add your first vehicle</button>
   </section>
 
   <div id="vehicleView" hidden>
@@ -551,8 +559,8 @@
         </div>
 
         <div class="row profile-actions">
-          <button id="editVehicleBtn" class="btn-ghost">Edit Vehicle Details</button>
-          <button id="deleteVehicleBtn" class="btn-danger">Delete Active Vehicle</button>
+          <button id="editVehicleBtn" class="btn-ghost">Edit vehicle</button>
+          <button id="deleteVehicleBtn" class="btn-danger">Delete vehicle</button>
         </div>
       </div>
 
@@ -695,7 +703,7 @@
           </button>
           <button id="printReport" class="btn-primary">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
-            <span>Print / Save as PDF</span>
+            <span>Download report (PDF)</span>
           </button>
         </div>
         <div id="reportContent" class="report-canvas"></div>
@@ -708,15 +716,17 @@
 <footer class="autopulse-footer">
   <div class="footer-inner">
     <div class="footer-top">
-      <span class="footer-brand">AUTOPULSE AI</span>
-      <button type="button" onclick="window.scrollTo({ top: 0, behavior: 'smooth' })" class="footer-back-top">Back to Top ↑</button>
+      <span class="footer-brand">AutoPulse AI</span>
+      <button type="button" onclick="window.scrollTo({ top: 0, behavior: 'smooth' })" class="footer-back-top">Back to top</button>
     </div>
     <div class="footer-copy">© 2026 AutoPulse AI · A mini project by Syed</div>
   </div>
 </footer>
 
 <script src="chart.min.js"></script>
+<script src="auth.js"></script>
 <script src="app.js"></script>
+<script src="redesign.js" defer></script>
 <script>
   // AutoPulse AI Theme Switcher Engine (Exact parity with AutoPulse AI landing page)
   (function() {

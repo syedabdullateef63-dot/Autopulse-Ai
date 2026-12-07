@@ -12,10 +12,15 @@ const { processSymptomReport } = require('./services/symptomAnalysis');
 const { createRemindersForVehicle, checkAndUpdateReminders, getActiveReminders, dismissReminder, completeReminder } = require('./services/reminders');
 const { validateVehicleCatalog, CATALOG, normalizeWords, formatComponentName } = require('./services/vehicleCatalog');
 const identifyRouter = require('./routes/identify');
+const authRouter = require('./routes/auth');
+const { initAuthSchema, requireAuth } = require('./services/auth');
+initAuthSchema();
 
 const app = express();
 app.use(express.json());
 app.use(express.static('public'));
+app.use('/api', authRouter);          // /api/auth/* and /api/profile (public: register, login; others protect themselves)
+app.use('/api', requireAuth);         // everything below this line needs a logged-in user
 app.use('/api/vehicles', identifyRouter);
 
 const FUELS = ['petrol', 'diesel', 'cng', 'ev'];
@@ -39,32 +44,13 @@ const isInt = (n) => Number.isInteger(n) && n >= 0;
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
 
 function getVehicle(req, res) {
-  const v = db.prepare('SELECT * FROM vehicles WHERE id = ?').get(req.params.id);
+  // Ownership: a vehicle is only visible to the user who added it.
+  const v = db.prepare('SELECT * FROM vehicles WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
   if (!v) res.status(404).json({ error: 'Vehicle not found' });
   return v;
 }
 
-// ---------- Auth (Simple - for demo) ----------
-app.post('/api/auth/register', (req, res) => {
-  const { name, email, password } = req.body;
-  if (!name || !email || !password) return bad(res, 'Name, email, password required');
-  const hash = require('crypto').createHash('sha256').update(password).digest('hex');
-  try {
-    const info = db.prepare('INSERT INTO users (name, email, password_hash) VALUES (?,?,?)').run(name, email, hash);
-    res.status(201).json({ id: info.lastInsertRowid, name, email });
-  } catch (e) {
-    if (e.code === 'SQLITE_CONSTRAINT_UNIQUE') return bad(res, 'Email already registered');
-    throw e;
-  }
-});
-
-app.post('/api/auth/login', (req, res) => {
-  const { email, password } = req.body;
-  const hash = require('crypto').createHash('sha256').update(password).digest('hex');
-  const user = db.prepare('SELECT * FROM users WHERE email = ? AND password_hash = ?').get(email, hash);
-  if (!user) return res.status(401).json({ error: 'Invalid credentials' });
-  res.json({ id: user.id, name: user.name, email: user.email });
-});
+// ---------- Auth & profile: see routes/auth.js and services/auth.js ----------
 
 // ---------- Vehicle Photo Intelligence (Wikimedia / Wikipedia Automotive Engine) ----------
 async function fetchWikiImage(brand, model) {
@@ -169,7 +155,7 @@ async function fetchWikiImage(brand, model) {
 
 // ---------- Vehicles ----------
 app.get('/api/vehicles', (req, res) => {
-  res.json(db.prepare('SELECT * FROM vehicles ORDER BY id').all());
+  res.json(db.prepare('SELECT * FROM vehicles WHERE user_id = ? ORDER BY id').all(req.user.id));
 });
 
 app.get('/api/vehicle-image', async (req, res) => {
@@ -220,8 +206,8 @@ app.post('/api/vehicles', async (req, res) => {
   const err = validateVehicle(b);
   if (err) return bad(res, err);
   
-  const dup = db.prepare('SELECT id FROM vehicles WHERE LOWER(TRIM(brand)) = LOWER(?) AND LOWER(TRIM(model)) = LOWER(?) AND year = ? AND fuel_type = ? AND current_mileage = ?')
-    .get(b.brand.trim(), b.model.trim(), b.year, b.fuel_type, b.current_mileage);
+  const dup = db.prepare('SELECT id FROM vehicles WHERE LOWER(TRIM(brand)) = LOWER(?) AND LOWER(TRIM(model)) = LOWER(?) AND year = ? AND fuel_type = ? AND current_mileage = ? AND user_id = ?')
+    .get(b.brand.trim(), b.model.trim(), b.year, b.fuel_type, b.current_mileage, req.user.id);
   if (dup) return bad(res, `An identical vehicle (${b.brand.trim()} ${b.model.trim()}, ${b.year}, ${b.fuel_type} at ${b.current_mileage} km) is already registered`);
 
   let imageUrl = (typeof b.image_url === 'string' && b.image_url.trim()) ? b.image_url.trim() : null;
@@ -234,8 +220,8 @@ app.post('/api/vehicles', async (req, res) => {
   const isCustomVal = (b.is_custom || b.isCustom || b.custom) ? 1 : 0;
   const detectionSource = b.detection_source === 'photo' ? 'photo' : 'manual';
   const detectionConf = b.detection_confidence != null ? Number(b.detection_confidence) : null;
-  const info = db.prepare('INSERT INTO vehicles (brand, model, year, fuel_type, current_mileage, image_url, is_custom, detection_source, detection_confidence) VALUES (?,?,?,?,?,?,?,?,?)')
-    .run(b.brand.trim(), b.model.trim(), b.year, b.fuel_type, b.current_mileage, imageUrl, isCustomVal, detectionSource, detectionConf);
+  const info = db.prepare('INSERT INTO vehicles (user_id, brand, model, year, fuel_type, current_mileage, image_url, is_custom, detection_source, detection_confidence) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run(req.user.id, b.brand.trim(), b.model.trim(), b.year, b.fuel_type, b.current_mileage, imageUrl, isCustomVal, detectionSource, detectionConf);
   db.prepare('INSERT INTO mileage_logs (vehicle_id, mileage) VALUES (?,?)').run(info.lastInsertRowid, b.current_mileage);
   
   const health = calculateHealthScore(info.lastInsertRowid);
@@ -544,12 +530,18 @@ app.get('/api/vehicles/:id/reminders', async (req, res) => {
   }
 });
 
+// A reminder can only be changed by the owner of its vehicle.
+const ownsReminder = (req) => !!db.prepare(
+  'SELECT 1 FROM reminders r JOIN vehicles v ON v.id = r.vehicle_id WHERE r.id = ? AND v.user_id = ?').get(req.params.id, req.user.id);
+
 app.post('/api/reminders/:id/dismiss', (req, res) => {
+  if (!ownsReminder(req)) return res.status(404).json({ error: 'Reminder not found' });
   const result = dismissReminder(req.params.id);
   res.json(result);
 });
 
 app.post('/api/reminders/:id/complete', (req, res) => {
+  if (!ownsReminder(req)) return res.status(404).json({ error: 'Reminder not found' });
   const confirmed = req.body?.confirmed === true;
   const result = completeReminder(req.params.id, confirmed);
   if (result.error) {

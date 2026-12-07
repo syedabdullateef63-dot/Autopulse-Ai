@@ -190,7 +190,8 @@ async function runTests() {
   assert(mlResult != null, 'Python ML predictor executed successfully');
   assert(['Low', 'Medium', 'High'].includes(mlResult.risk_level), `ML returned valid risk level: ${mlResult.risk_level}`);
   assert(typeof mlResult.risk_score === 'number' && mlResult.risk_score >= 0 && mlResult.risk_score <= 100, `Valid risk score: ${mlResult.risk_score}`);
-  assert(mlResult.probabilities != null, 'ML returned class probability distributions');
+  assert(typeof mlResult.failure_probability === 'number' && mlResult.failure_probability >= 0 && mlResult.failure_probability <= 1, `ML returned failure_probability: ${mlResult.failure_probability}`);
+  assert(mlResult.source === 'ml', `ML source verified: ${mlResult.source}`);
 
   // -----------------------------------------------------------------
   // SCENARIO 8: Multi-Vehicle Data Isolation

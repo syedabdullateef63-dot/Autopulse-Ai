@@ -74,28 +74,18 @@ def main():
         X = prepare_features(features)
         X = X[feature_columns]  # Ensure correct column order
         
-        # Get prediction probabilities
-        proba = model.predict_proba(X)[0]
-        classes = model.classes_
-        
-        # Get predicted class
-        pred_class = model.predict(X)[0]
-        
-        # Map to risk score (0-100)
-        class_to_score = {'Low': 20, 'Medium': 55, 'High': 85}
-        risk_score = class_to_score.get(pred_class, 50)
-        
-        # Adjust based on probabilities
-        if 'High' in classes:
-            high_idx = list(classes).index('High')
-            risk_score = max(risk_score, int(proba[high_idx] * 100))
-        
+        # P(failure) from model -> risk score 0-100 and level
+        p_fail = float(model.predict_proba(X)[0][1])
+        th = model_data.get('thresholds', {'medium': 0.35, 'high': 0.60})
+        level = 'High' if p_fail >= th['high'] else 'Medium' if p_fail >= th['medium'] else 'Low'
+
         result = {
-            'risk_level': pred_class,
-            'risk_score': risk_score,
-            'probabilities': {c: float(p) for c, p in zip(classes, proba)}
+            'risk_level': level,
+            'risk_score': int(round(p_fail * 100)),
+            'failure_probability': round(p_fail, 4),
+            'source': 'ml'
         }
-        
+
         print(json.dumps(result))
         
     except Exception as e:
